@@ -98,7 +98,7 @@
     "bumpp": "^12.0.0",
     "deno": "^2.9.5",
     "gh-changelogen": "^2.0.2",
-    "jsr": "^0.14.3",
+    "jsr": "^0.16.0",
     "jsr-exports-lint": "^0.4.2",
     "knip": "^6.32.2",
     "mitata": "^1.0.34",
