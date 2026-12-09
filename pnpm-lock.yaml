@@ -213,8 +213,8 @@ importers:
         specifier: ^2.0.2
         version: 2.0.2
       jsr:
-        specifier: ^0.14.3
-        version: 0.14.3
+        specifier: ^0.16.0
+        version: 0.16.1
       jsr-exports-lint:
         specifier: ^0.4.2
         version: 0.4.2
@@ -1587,8 +1587,8 @@ packages:
       unbuild:
         optional: true
 
-  jsr@0.14.3:
-    resolution: {integrity: sha512-PGxnDepx7vwJoZQe2SHbyBiFfpGwsOKmX4kn/wZZqfMafV7fjXqTxSaX6lp9QHYkSTLKkER+P/wmrZY3gVJNzg==}
+  jsr@0.16.1:
+    resolution: {integrity: sha512-a2BCF8RTDRmyijQfMIulEuzqNVFvUxKm7MgCijtNMuapV2O5qeI59ifvxH1+iQ6jcsFAkJXsxOlwrnGP11lFVw==}
     hasBin: true
 
   knip@6.32.2:
@@ -1822,10 +1822,6 @@ packages:
   scslre@0.3.0:
     resolution: {integrity: sha512-3A6sD0WYP7+QrjbfNA2FN3FsOaGGFoekCVgTyypy53gPxhbkCIjtO6YWgdrfM+n/8sI8JeXZOIxsHjMTNxQ4nQ==}
     engines: {node: ^14.0.0 || >=16.0.0}
-
-  semiver@1.1.0:
-    resolution: {integrity: sha512-QNI2ChmuioGC1/xjyYwyZYADILWyW6AmS1UH6gDj/SFUUUS4MBAWs/7mxnkRPc/F4iHezDP+O8t0dO8WHiEOdg==}
-    engines: {node: '>=6'}
 
   semver@7.8.5:
     resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
@@ -2912,10 +2908,9 @@ snapshots:
     dependencies:
       picocolors: 1.1.1
 
-  jsr@0.14.3:
+  jsr@0.16.1:
     dependencies:
       node-stream-zip: 1.15.0
-      semiver: 1.1.0
 
   knip@6.32.2:
     dependencies:
@@ -3185,8 +3180,6 @@ snapshots:
       '@eslint-community/regexpp': 4.12.2
       refa: 0.12.1
       regexp-ast-analysis: 0.7.1
-
-  semiver@1.1.0: {}
 
   semver@7.8.5: {}
 
