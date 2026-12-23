@@ -194,7 +194,9 @@ export function parse<A extends Args>(
   while (count > 0 && indices[count - 1] >= given.length) {
     count--
   }
-  indices.length = count
+  if (count < indices.length) {
+    indices.length = count
+  }
   const passthrough: string[] = []
   for (let i = 0; i < indices.length; i++) {
     passthrough.push(given[indices[i]])

@@ -1175,142 +1175,92 @@ export function resolveArgs<A extends Args>(
   const positionalIndexes: number[] | undefined = passthrough ? [] : undefined
   // the options, in the order of the tokens
   const options: GivenOption[] = []
-
-  let currentLongOption: GivenOption | undefined
-  let currentShortOption: GivenOption | undefined
-  // without shortGrouping, the names of the other letters of the current short option group
-  let shortLetters: string | undefined
-
-  function toShortValue(): string | undefined {
-    const value = shortLetters
-    shortLetters = undefined
-    return value
-  }
-
-  function applyLongOptionValue(value?: string, valueIndex = -1): void {
-    if (currentLongOption) {
-      currentLongOption.value = value
-      currentLongOption.valueIndex = valueIndex
-      options.push(currentLongOption)
-      currentLongOption = undefined
-    }
-  }
-
-  function applyShortOptionValue(value?: string, valueIndex = -1): void {
-    if (currentShortOption) {
-      currentShortOption.value = value ?? toShortValue()
-      currentShortOption.valueIndex = valueIndex
-      options.push(currentShortOption)
-      currentShortOption = undefined
-    }
-  }
-
+  // the last of the options, while the next token may still give its value. Without shortGrouping,
+  // the value of a short option collects the names of the other letters of its group
+  let current: GivenOption | undefined
   let terminated = false
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]
-    if (token.kind === 'positional') {
+    const kind = token.kind
+    if (kind === 'positional') {
       // after the option terminator, every argument goes to `rest`, even an empty one
       if (terminated) {
         rest.push(token.value!)
         continue
       }
-      if (currentShortOption) {
+      if (current !== undefined) {
+        const option = current
+        current = undefined
         // without shortGrouping, the other letters of the group are already the value of its first option
-        if (
-          shortLetters === undefined &&
-          !isBooleanShortOption(booleans, currentShortOption.name)
-        ) {
-          applyShortOptionValue(token.value, token.index)
-          continue
+        if (option.value === undefined) {
+          const isBoolean =
+            option.form === SHORT_FORM
+              ? isBooleanShortOption(booleans, option.name)
+              : isBooleanLongOption(
+                  booleans,
+                  (booleanNames ??= createBooleanNames(booleans, toKebab)),
+                  option.name
+                )
+          if (!isBoolean) {
+            option.value = token.value
+            option.valueIndex = token.index
+            continue
+          }
         }
-        applyShortOptionValue() // finalize without taking the positional as a value
-      } else if (currentLongOption) {
-        booleanNames ??= createBooleanNames(booleans, toKebab)
-        if (!isBooleanLongOption(booleans, booleanNames, currentLongOption.name)) {
-          applyLongOptionValue(token.value, token.index)
-          continue
-        }
-        applyLongOptionValue() // finalize boolean without value
       }
       positionals.push(token.value!)
       if (positionalIndexes !== undefined) {
         positionalIndexes.push(token.index)
       }
-    } else if (token.kind === 'option') {
-      const rawName = token.rawName
-      if (rawName) {
-        // `--==` and `--=x=y` give a long option with an empty name, whose raw name is `--`
-        if (rawName.startsWith('--')) {
-          // check if previous long or short option is not resolved, before this one is added
-          applyLongOptionValue()
-          applyShortOptionValue()
-          const option = createGivenOption(
-            token,
-            rawName,
-            rawName.length > 2 ? LONG_FORM : OTHER_FORM
-          )
-          if (token.inlineValue) {
-            option.value = token.value
-            options.push(option)
-          } else {
-            currentLongOption = option
-          }
-        } else if (isShortOption(rawName)) {
-          if (currentShortOption) {
-            if (currentShortOption.index === token.index) {
-              if (shortGrouping) {
-                currentShortOption.value = token.value
-                options.push(currentShortOption)
-                currentShortOption = createGivenOption(token, rawName, SHORT_FORM)
-              } else {
-                shortLetters = (shortLetters ?? '') + (token.name ?? '')
-              }
-            } else {
-              currentShortOption.value = toShortValue()
-              options.push(currentShortOption)
-              currentShortOption = createGivenOption(token, rawName, SHORT_FORM)
-            }
-            // check if previous long option is not resolved
-            applyLongOptionValue()
-          } else {
-            currentShortOption = createGivenOption(token, rawName, SHORT_FORM)
-            // check if previous long option is not resolved
-            applyLongOptionValue()
-          }
-        }
-      } else {
-        // short option value
-        if (currentShortOption && currentShortOption.index == token.index) {
+      continue
+    }
+    if (kind !== 'option') {
+      if (kind === 'option-terminator') {
+        terminated = true
+      }
+      current = undefined
+      continue
+    }
+    const rawName = token.rawName
+    if (!rawName) {
+      // the value of a short option, such as `1` of `-x=1`
+      if (current !== undefined) {
+        if (current.form !== SHORT_FORM) {
+          current = undefined
+        } else if (current.index == token.index) {
           // without shortGrouping, the other letters of the group come before the value and are part of it
-          const letters = toShortValue()
-          currentShortOption.value =
+          const letters = current.value
+          current.value =
             letters === undefined
               ? token.value
               : `${letters}${token.inlineValue ? '=' : ''}${token.value ?? ''}`
-          currentShortOption.inlineValue = token.inlineValue
-          options.push(currentShortOption)
-          currentShortOption = undefined
+          current.inlineValue = token.inlineValue
+          current = undefined
         }
-        // check if previous long option is not resolved
-        applyLongOptionValue()
       }
-    } else {
-      if (token.kind === 'option-terminator') {
-        terminated = true
+    } else if (rawName.startsWith('--')) {
+      // `--==` and `--=x=y` give a long option with an empty name, whose raw name is `--`
+      const option = createGivenOption(token, rawName, rawName.length > 2 ? LONG_FORM : OTHER_FORM)
+      options.push(option)
+      if (token.inlineValue) {
+        option.value = token.value
+        current = undefined
+      } else {
+        current = option
       }
-      // check if previous option is not resolved
-      applyLongOptionValue()
-      applyShortOptionValue()
+    } else if (isShortOption(rawName)) {
+      if (current !== undefined && current.form === SHORT_FORM && current.index === token.index) {
+        if (!shortGrouping) {
+          current.value = (current.value ?? '') + (token.name ?? '')
+          continue
+        }
+        current.value = token.value
+      }
+      current = createGivenOption(token, rawName, SHORT_FORM)
+      options.push(current)
     }
   }
-
-  /**
-   * check if the last long or short option is not resolved
-   */
-
-  applyLongOptionValue()
-  applyShortOptionValue()
 
   /**
    * resolve values
