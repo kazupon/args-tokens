@@ -14,6 +14,9 @@ permissions:
 
 jobs:
   release:
+    # pkg.pr.new takes each commit only once. The push already publishes a branch of this repository, so its pull
+    # request is skipped. A pull request from a fork has no push here
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
 
     steps:
