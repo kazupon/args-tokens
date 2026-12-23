@@ -409,6 +409,54 @@ test('option terminator', () => {
   expect(actualTokens).toEqual(expectTokens)
 })
 
+describe('allowNegativeNumbers', () => {
+  test.each(['-1', '-15', '-.5', '-1e3', '-7d', '-5=3', '-33.86,151.21', '-23.56,-46.65'])(
+    '%s is a positional argument, not short options',
+    arg => {
+      expect(parseArgs([arg], { allowNegativeNumbers: true })).toEqual([
+        { kind: 'positional', index: 0, value: arg }
+      ])
+      // without it, the first character is a short option
+      expect(parseArgs([arg])[0]).toEqual({
+        kind: 'option',
+        name: arg.charAt(1),
+        rawName: arg.slice(0, 2),
+        index: 0
+      })
+    }
+  )
+
+  test.each(['-', '-a', '-a5', '-p-5', '-p=-5', '-.', '-.x', '-..5', '-=5', '--5', '--', '15', ''])(
+    '%o, which does not start with a negative number, keeps its tokens',
+    arg => {
+      expect(parseArgs([arg, 'x'], { allowNegativeNumbers: true })).toEqual(parseArgs([arg, 'x']))
+    }
+  )
+
+  test('the arguments around it keep their tokens and indexes', () => {
+    const args = ['--foo', '-15', '-ab', '-.5', 'x', '--', '-1']
+    expect(parseArgs(args, { allowNegativeNumbers: true })).toEqual([
+      { kind: 'option', name: 'foo', rawName: '--foo', index: 0 },
+      { kind: 'positional', index: 1, value: '-15' },
+      { kind: 'option', name: 'a', rawName: '-a', index: 2 },
+      { kind: 'option', name: 'b', rawName: '-b', index: 2 },
+      { kind: 'positional', index: 3, value: '-.5' },
+      { kind: 'positional', index: 4, value: 'x' },
+      { kind: 'option-terminator', index: 5 },
+      { kind: 'positional', index: 6, value: '-1' }
+    ])
+  })
+
+  test('works with allowCompatible, which would split the argument at its second -', () => {
+    const args = ['-23.56,-46.65', '-a', 'x']
+    expect(parseArgs(args, { allowCompatible: true, allowNegativeNumbers: true })).toEqual([
+      { kind: 'positional', index: 0, value: '-23.56,-46.65' },
+      { kind: 'option', name: 'a', rawName: '-a', index: 1 },
+      { kind: 'positional', index: 2, value: 'x' }
+    ])
+  })
+})
+
 test('reads the arguments that the iterator of an array gives', () => {
   // as when the arguments were copied with a spread
   const args = ['--version']
