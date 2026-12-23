@@ -166,11 +166,11 @@ export function parse<A extends Args>(
   args: string[],
   options: ParseOptions<A> = {}
 ): ParsedArgs<A> {
-  const { args: _args, allowCompatible = false } = options
+  const { args: _args, allowCompatible = false, allowNegativeNumbers = false } = options
   // with `passthrough`, the indexes are read in the arguments as they are tokenized, even if a
   // `parse` function changes the array
   const given = options.passthrough ? [...args] : args
-  const tokens = parseArgs(given, { allowCompatible })
+  const tokens = parseArgs(given, { allowCompatible, allowNegativeNumbers })
   // the options of `resolveArgs()`, such as `shortGrouping`, are in `options` too
   const resolved = resolveArgs<A>((_args as A) || DEFAULT_OPTIONS, tokens, options)
   // the result has no prototype, so it keeps its keys in a dictionary: the keys are added one by

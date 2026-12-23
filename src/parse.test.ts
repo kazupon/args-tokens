@@ -214,6 +214,56 @@ test('reads the schema before the arguments', () => {
   expect(values).toEqual({ help: true })
 })
 
+describe('allowNegativeNumbers', () => {
+  const args = {
+    command: { type: 'positional' },
+    port: { type: 'number', short: 'p' },
+    verbose: { type: 'boolean', short: 'V' },
+    offsets: { type: 'positional', multiple: true }
+  } as const satisfies Args
+
+  test('gives a negative number to a positional argument', () => {
+    const argv = ['move', '-15', '--verbose', '-.5', '-23.56,-46.65']
+    const { values, positionals, error, tokens } = parse(argv, { args, allowNegativeNumbers: true })
+    expect(error).toBeUndefined()
+    expect(values).toEqual({
+      command: 'move',
+      verbose: true,
+      offsets: ['-15', '-.5', '-23.56,-46.65']
+    })
+    expect(positionals).toEqual(['move', '-15', '-.5', '-23.56,-46.65'])
+    expect(tokens).toEqual(parseArgs(argv, { allowNegativeNumbers: true }))
+  })
+
+  test.each([[['--port', '-5']], [['-p', '-5']], [['--port=-5']], [['-p-5']]])(
+    '%o gives the option the value -5',
+    given => {
+      const { values, error } = parse(['move', ...given], { args, allowNegativeNumbers: true })
+      expect(error).toBeUndefined()
+      expect(values).toEqual({ command: 'move', port: -5 })
+    }
+  )
+
+  test('a digit is a positional argument, even when it is a short option in the schema', () => {
+    const digit = { one: { type: 'boolean', short: '1' }, rest: { type: 'positional' } } as const
+    expect(parse(['-1', 'x'], { args: digit }).values).toEqual({ one: true, rest: 'x' })
+    expect(parse(['-1'], { args: digit, allowNegativeNumbers: true }).values).toEqual({
+      rest: '-1'
+    })
+  })
+
+  test('works with passthrough', () => {
+    const { values, passthrough } = parse(['-1', '-2', '--watch', '-3'], {
+      args: { offset: { type: 'positional' } },
+      allowNegativeNumbers: true,
+      passthrough: true
+    })
+    expect(values).toEqual({ offset: '-1' })
+    // an option that is not in the schema takes the argument after it
+    expect(passthrough).toEqual(['-2', '--watch', '-3'])
+  })
+})
+
 describe('passthrough', () => {
   const args = {
     script: { type: 'positional' },
