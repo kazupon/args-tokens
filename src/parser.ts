@@ -61,7 +61,6 @@ const HYPHEN_CHAR = '-'
 const HYPHEN_CODE = HYPHEN_CHAR.codePointAt(0)!
 const EQUAL_CHAR = '='
 const EQUAL_CODE = EQUAL_CHAR.codePointAt(0)!
-const TERMINATOR = '--'
 
 const ARRAY_ITERATOR = Array.prototype[Symbol.iterator]
 const SHORT_OPTION_PREFIX = HYPHEN_CHAR
@@ -101,179 +100,133 @@ export function parseArgs(args: string[], options: ParserOptions = {}): ArgToken
   const { allowCompatible = false } = options
 
   const tokens: ArgToken[] = []
-  // the arguments are read in order by `next`, and the pieces that a short option group is expanded
-  // into by `piece`, before the arguments after the group: the same order as shifting them from a
-  // copy of the arguments with the pieces put in front, without moving the other arguments
   // an array with an iterator of its own, or a value that is not an array, gives what its iterator
   // gives, as when the arguments were copied with a spread
   const list =
     Array.isArray(args) && args[Symbol.iterator] === ARRAY_ITERATOR
       ? args
       : [...(args as Iterable<string>)]
-  let next = 0
-  let pieces: string[] = []
-  let piece = 0
   let index = -1
-  let groupCount = 0
-  let hasShortGroupValue = false
-  let shortGroupValueInline = true
 
-  while (piece < pieces.length || next < list.length) {
-    const arg = piece < pieces.length ? pieces[piece++] : list[next++]
-
+  for (let next = 0; next < list.length; next++) {
+    const arg = list[next]
     if (arg == undefined) {
       break
     }
+    index++
 
-    if (groupCount > 0) {
-      groupCount--
-    } else {
-      index++
+    // the first two characters tell what an argument is, so each one is read once
+    const length = arg.length
+    if (arg.codePointAt(0) !== HYPHEN_CODE || length < 2) {
+      tokens.push({ kind: 'positional', index, value: arg })
+      continue
+    }
+
+    if (arg.codePointAt(1) !== HYPHEN_CODE) {
+      if (length === 2) {
+        // e.g. `-a`
+        tokens.push({
+          kind: 'option',
+          name: arg.charAt(1),
+          rawName: arg,
+          index,
+          value: undefined,
+          inlineValue: undefined
+        })
+        continue
+      }
+      // a short option group, e.g. `-abc` => `-a -b -c`, `-f=bar` => `-f bar`
+      for (let i = 1; i < length; i++) {
+        const code = arg.charCodeAt(i)
+        if (code === HYPHEN_CODE) {
+          if (allowCompatible) {
+            // as `node:util` does, `-` in a group is read as `--`: the other letters of the group
+            // and the arguments after it are positional
+            tokens.push({ kind: 'option-terminator', index })
+            for (let j = i + 1; j < length; j++) {
+              tokens.push({
+                kind: 'positional',
+                index: ++index,
+                value: `${SHORT_OPTION_PREFIX}${arg.charAt(j)}`
+              })
+            }
+            pushPositionals(tokens, list, next + 1, index)
+            return tokens
+          }
+          // a `-` does not end the options: the rest of the group, `-` included, is the value of
+          // the option before it, written without `=`
+          tokens.push({ kind: 'option', index, value: arg.slice(i), inlineValue: false })
+          break
+        }
+        // a `=` starts the value only after an option: at the start of the group, no option can take
+        // the value, so it is an option name, as `-=` alone is. An empty value after `=` is a value
+        if (code === EQUAL_CODE && i > 1 && !allowCompatible) {
+          tokens.push({ kind: 'option', index, value: arg.slice(i + 1), inlineValue: true })
+          break
+        }
+        const name = arg.charAt(i)
+        tokens.push({
+          kind: 'option',
+          name,
+          rawName: `${SHORT_OPTION_PREFIX}${name}`,
+          index,
+          value: undefined,
+          inlineValue: undefined
+        })
+      }
+      continue
     }
 
     // check if `arg` is an options terminator.
     // guideline 10 in https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap12.html
-    if (arg === TERMINATOR) {
-      tokens.push({
-        kind: 'option-terminator',
-        index
-      })
-      while (piece < pieces.length) {
-        tokens.push({ kind: 'positional', index: ++index, value: pieces[piece++] })
-      }
-      while (next < list.length) {
-        tokens.push({ kind: 'positional', index: ++index, value: list[next++] })
-      }
-      break
+    if (length === 2) {
+      tokens.push({ kind: 'option-terminator', index })
+      pushPositionals(tokens, list, next + 1, index)
+      return tokens
     }
 
-    if (isShortOption(arg)) {
-      const shortOption = arg.charAt(1)
-      let value: string | undefined
-      let inlineValue: boolean | undefined
-      if (groupCount) {
-        // e.g. `-abc`
-        tokens.push({
-          kind: 'option',
-          name: shortOption,
-          rawName: arg,
-          index,
-          value,
-          inlineValue
-        })
-        // the last element of a group with a value after `=` or `-` is the value, even when it
-        // starts with `-`
-        if (groupCount === 1 && hasShortGroupValue) {
-          value = piece < pieces.length ? pieces[piece++] : list[next++]
-          inlineValue = shortGroupValueInline
-          hasShortGroupValue = false
-          tokens.push({
-            kind: 'option',
-            index,
-            value,
-            inlineValue
-          })
-        }
-      } else {
-        // e.g. `-a`
-        tokens.push({
-          kind: 'option',
-          name: shortOption,
-          rawName: arg,
-          index,
-          value,
-          inlineValue
-        })
-      }
-
-      if (value != null) {
-        ++index
-      }
-      continue
-    }
-
-    if (isShortOptionGroup(arg)) {
-      // expand short option group (e.g. `-abc` => `-a -b -c`, `-f=bar` => `-f bar`)
-      const expanded = []
-      let separated = false
-      let dashed = false
-      let shortValue = ''
-      for (let i = 1; i < arg.length; i++) {
-        const shortableOption = arg.charAt(i)
-        if (separated) {
-          shortValue += shortableOption
-        } else {
-          // a `=` starts the value only after an option: at the start of the group, no option
-          // can take the value, so it is an option name, as `-=` alone is
-          if (
-            !allowCompatible &&
-            shortableOption.codePointAt(0) === EQUAL_CODE &&
-            expanded.length > 0
-          ) {
-            separated = true
-          } else if (!allowCompatible && shortableOption.codePointAt(0) === HYPHEN_CODE) {
-            // a `-` does not end the options: the rest of the group, `-` included, is the value of
-            // the option before it, written without `=`
-            separated = true
-            dashed = true
-            shortValue += shortableOption
-          } else {
-            expanded.push(`${SHORT_OPTION_PREFIX}${shortableOption}`)
-          }
-        }
-      }
-      // decided for each group, so that a group does not change how the arguments after it are read
-      // an empty value after `=` is a value too
-      hasShortGroupValue = separated
-      shortGroupValueInline = !dashed
-      if (separated) {
-        expanded.push(shortValue)
-      }
-      pieces = piece < pieces.length ? [...expanded, ...pieces.slice(piece)] : expanded
-      piece = 0
-      groupCount = expanded.length
-      continue
-    }
-
-    if (isLongOption(arg)) {
+    // a `=` right after `--` is in the name of an option without a value, such as `--=x`
+    if (!arg.includes(EQUAL_CHAR, 3)) {
       // e.g. `--foo`
-      const longOption = arg.slice(2)
       tokens.push({
         kind: 'option',
-        name: longOption,
+        name: arg.slice(2),
         rawName: arg,
         index,
         value: undefined,
         inlineValue: undefined
       })
-
       continue
     }
 
-    if (isLongOptionAndValue(arg)) {
-      // e.g. `--foo=bar`
-      const equalIndex = arg.indexOf(EQUAL_CHAR)
-      const longOption = arg.slice(2, equalIndex)
-      const value = arg.slice(equalIndex + 1)
-      tokens.push({
-        kind: 'option',
-        name: longOption,
-        rawName: `${LONG_OPTION_PREFIX}${longOption}`,
-        index,
-        value,
-        inlineValue: true
-      })
-      continue
-    }
-
+    // e.g. `--foo=bar`
+    const equalIndex = arg.indexOf(EQUAL_CHAR)
+    const longOption = arg.slice(2, equalIndex)
     tokens.push({
-      kind: 'positional',
+      kind: 'option',
+      name: longOption,
+      rawName: `${LONG_OPTION_PREFIX}${longOption}`,
       index,
-      value: arg
+      value: arg.slice(equalIndex + 1),
+      inlineValue: true
     })
   }
 
   return tokens
+}
+
+/**
+ * Add the arguments after an option terminator, which are all positional.
+ *
+ * @param tokens - The tokens to add them to
+ * @param list - The arguments
+ * @param next - The position of the first argument after the option terminator
+ * @param index - The index of the last token
+ */
+function pushPositionals(tokens: ArgToken[], list: string[], next: number, index: number): void {
+  for (let i = next; i < list.length; i++) {
+    tokens.push({ kind: 'positional', index: ++index, value: list[i] })
+  }
 }
 
 /**
@@ -286,48 +239,6 @@ export function isShortOption(arg: string): boolean {
   return (
     arg.length === 2 && arg.codePointAt(0) === HYPHEN_CODE && arg.codePointAt(1) !== HYPHEN_CODE
   )
-}
-
-/**
- * Check if `arg` is a short option group (e.g. `-abc`).
- *
- * @param arg - An argument to check
- * @returns Whether `arg` is a short option group.
- */
-function isShortOptionGroup(arg: string): boolean {
-  if (arg.length <= 2) {
-    return false
-  }
-
-  if (arg.codePointAt(0) !== HYPHEN_CODE) {
-    return false
-  }
-
-  if (arg.codePointAt(1) === HYPHEN_CODE) {
-    return false
-  }
-
-  return true
-}
-
-/**
- * Check if `arg` is a long option (e.g. `--foo`).
- *
- * @param arg - An argument to check
- * @returns Whether `arg` is a long option.
- */
-function isLongOption(arg: string) {
-  return hasLongOptionPrefix(arg) && !arg.includes(EQUAL_CHAR, 3)
-}
-
-/**
- * Check if `arg` is a long option with value (e.g. `--foo=bar`).
- *
- * @param arg - An argument to check
- * @returns Whether `arg` is a long option.
- */
-function isLongOptionAndValue(arg: string) {
-  return hasLongOptionPrefix(arg) && arg.includes(EQUAL_CHAR, 3)
 }
 
 /**
