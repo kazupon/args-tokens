@@ -20,7 +20,7 @@ and `const one = integer()`.
 
 ```ts
 export type ArgValues<T> = T extends Args
-  ? ResolveArgValues<T, { [Arg in keyof T]: ExtractOptionValue<T[Arg]> }>
+  ? ArgValuesOf<T>
   : { [option: string]: string | boolean | number | (string | boolean | number)[] | undefined }
 ```
 

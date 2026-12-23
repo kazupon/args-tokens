@@ -764,15 +764,23 @@ export interface Args {
  * @typeParam T - {@link Args | Arguments} which is an object that defines the command line arguments.
  */
 export type ArgValues<T> = T extends Args
-  ? ResolveArgValues<
-      T,
-      {
-        [Arg in keyof T]: ExtractOptionValue<T[Arg]>
-      }
-    >
+  ? ArgValuesOf<T>
   : {
       [option: string]: string | boolean | number | (string | boolean | number)[] | undefined
     }
+
+/**
+ * The values of the arguments `A`, which {@link ArgValues} gives for a type with that constraint.
+ * `ArgValues` cannot spell them out itself: inside `T extends Args ? … : …`, TypeScript 7.1 reports
+ * that `keyof T` is not assignable to `keyof T`. `T extends infer A extends Args` has no such error,
+ * but TypeScript then accepts an object that holds the values of other arguments.
+ */
+type ArgValuesOf<A extends Args> = ResolveArgValues<
+  A,
+  {
+    [Arg in keyof A]: ExtractOptionValue<A[Arg]>
+  }
+>
 
 /**
  * Extracts the value type from the argument schema.
