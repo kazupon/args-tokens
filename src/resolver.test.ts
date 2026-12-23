@@ -4941,6 +4941,69 @@ describe('conflicts', () => {
   })
 })
 
+describe('a schema that changes while the arguments are resolved', () => {
+  test('a parse function that makes its option take many values', () => {
+    // `multiple` is read again for each value: the first one, which is empty, is replaced by the list
+    const args = {
+      tag: {
+        type: 'string',
+        parse: (value: string) => {
+          if (value === 'b') {
+            ;(args.tag as ArgSchema).multiple = true
+          }
+          return value
+        }
+      }
+    } satisfies Args
+
+    const { values, error } = resolveArgs(args, parseArgs(['--tag=', '--tag=b']))
+
+    expect(error).toBeUndefined()
+    expect(values).toEqual({ tag: ['b'] })
+  })
+
+  test('a parse function that makes an option a positional argument', () => {
+    // `target` was an option when the required positional arguments were counted, so it does not
+    // leave the last value to `output`
+    const args = {
+      source: {
+        type: 'positional',
+        required: false,
+        parse: (value: string) => {
+          ;(args.target as ArgSchema).type = 'positional'
+          return value
+        }
+      },
+      target: { type: 'string', required: false },
+      output: { type: 'positional' }
+    } satisfies Args
+
+    const { values, error } = resolveArgs(args, parseArgs(['one', 'two']))
+
+    expect(values).toEqual({ source: 'one', target: 'two' })
+    const errors = error?.errors as ArgResolveError[] | undefined
+    expect(errors?.map(e => e.message)).toEqual(["Positional argument 'output' is required"])
+  })
+
+  test('a getter that deletes the next argument', () => {
+    // each name is read with its schema, so the deleted one is left out and the others keep theirs
+    const args: Args = {
+      get first(): ArgSchema {
+        delete args.second
+        return { type: 'boolean' }
+      },
+      second: { type: 'string' },
+      third: { type: 'boolean' }
+    }
+
+    const { values, error, explicit } = resolveArgs(args, parseArgs(['--third']))
+
+    expect(error).toBeUndefined()
+    expect(values).toEqual({ third: true })
+    expect(explicit).toEqual({ first: false, third: true })
+  })
+})
+
 describe('boolean inline value', () => {
   const args = {
     silent: {
