@@ -419,3 +419,13 @@ test('reads the arguments that the iterator of an array gives', () => {
   })
   expect(parseArgs(args).map(token => token.name)).toEqual(['help'])
 })
+
+test.each([
+  { label: 'an array', arg: ['--foo'] },
+  { label: 'an empty array', arg: [] },
+  { label: 'a function', arg: () => '--foo' },
+  { label: 'a number', arg: 5 }
+])('throws for an argument that is not a string: $label', ({ arg }) => {
+  // even one with a `length`, which must not become the value of a positional argument
+  expect(() => parseArgs([arg as unknown as string])).toThrow(TypeError)
+})
