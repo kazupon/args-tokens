@@ -998,15 +998,6 @@ interface GivenOption {
   valueIndex: number
 }
 
-const ARG_TYPES: ReadonlySet<string> = new Set([
-  'string',
-  'boolean',
-  'number',
-  'enum',
-  'positional',
-  'custom'
-])
-
 /** What reading a value gives when it is not valid, after its error is added. */
 const INVALID: unique symbol = Symbol('invalid')
 
@@ -1150,24 +1141,45 @@ export function resolveArgs<A extends Args>(
       ? Math.max(skipPositional, SKIP_POSITIONAL_DEFAULT)
       : SKIP_POSITIONAL_DEFAULT
 
+  // `Object.keys()` is only for speed: until it has listed the names of an object of the same shape,
+  // V8 reads the entries by a slow call
+  const argEntries = Object.keys(args).length > 0 ? Object.entries(args) : []
+
+  // before resolving any argument, report the mistakes in the schema, whether or not the argument
+  // is given
+  const booleans: [string, ArgSchema][] = []
+  for (let i = 0; i < argEntries.length; i++) {
+    const entry = argEntries[i]
+    const schema = entry[1]
+    const type = schema.type
+    if (type === 'boolean') {
+      booleans.push(entry)
+    } else if (type !== 'string' && type !== 'positional' && type !== 'number') {
+      // an argument with a `parse` function is resolved by it, whatever its type, and an `enum` one
+      // then needs no `choices`
+      checkSchema(entry[0], schema, toKebab)
+    }
+  }
+  // the long names of the boolean options, made once, and only when an option without a value has a
+  // positional argument after it
+  let booleanNames: string[] | undefined
+
+  /**
+   * analyze phase to resolve value
+   * separate tokens into positionals and options, after that resolve values
+   */
+
   const rest: string[] = []
   const positionals: string[] = []
   // with `passthrough` only: the index of each positional argument in `positionals`
   const positionalIndexes: number[] | undefined = passthrough ? [] : undefined
   // the options, in the order of the tokens
   const options: GivenOption[] = []
-  // `Object.keys()` is only for speed: until it has listed the names of an object of the same shape,
-  // V8 reads the entries by a slow call
-  const argEntries = Object.keys(args).length > 0 ? Object.entries(args) : []
 
   let currentLongOption: GivenOption | undefined
   let currentShortOption: GivenOption | undefined
   // without shortGrouping, the names of the other letters of the current short option group
   let shortLetters: string | undefined
-
-  function getOptionName(rawArg: string, schema: ArgSchema): string {
-    return toKebab || schema.toKebab ? kebabnize(rawArg) : rawArg
-  }
 
   function toShortValue(): string | undefined {
     const value = shortLetters
@@ -1193,48 +1205,6 @@ export function resolveArgs<A extends Args>(
     }
   }
 
-  /**
-   * analyze phase to resolve value
-   * separate tokens into positionals, long and short options, after that resolve values
-   */
-
-  const booleanLongOptionNames = new Set<string>()
-  // before resolving any argument, report the mistakes in the schema, whether or not the argument
-  // is given, and collect the long names of the boolean options. This loop runs on every call, so
-  // it does both in one pass and reads each entry by index: destructuring an entry allocates
-  for (let i = 0; i < argEntries.length; i++) {
-    const entry = argEntries[i]
-    const rawArg = entry[0]
-    const schema = entry[1]
-    // an argument with a `parse` function is resolved by it, whatever its type, and an `enum` one
-    // then needs no `choices`. The name in the error is made only when it is thrown: with
-    // `toKebab`, making it calls `kebabnize()`
-    if (typeof schema.parse !== 'function') {
-      if (schema.type === 'custom') {
-        throw new TypeError(
-          `argument '${getOptionName(rawArg, schema)}' should have a 'parse' function`
-        )
-      }
-      if (schema.type === 'enum' && !Array.isArray(schema.choices)) {
-        throw new TypeError(
-          `argument '${getOptionName(rawArg, schema)}' should have a 'choices' array`
-        )
-      }
-      if (!ARG_TYPES.has(schema.type)) {
-        throw new Error(
-          `Unsupported argument type '${schema.type}' for option '${getOptionName(rawArg, schema)}'`
-        )
-      }
-    }
-    if (schema.type !== 'boolean') {
-      continue
-    }
-    const arg = toKebab || schema.toKebab ? kebabnize(rawArg) : rawArg
-    booleanLongOptionNames.add(arg)
-    if (schema.negatable === true) {
-      booleanLongOptionNames.add(`no-${arg}`)
-    }
-  }
   let terminated = false
 
   for (let i = 0; i < tokens.length; i++) {
@@ -1249,14 +1219,15 @@ export function resolveArgs<A extends Args>(
         // without shortGrouping, the other letters of the group are already the value of its first option
         if (
           shortLetters === undefined &&
-          !isBooleanShortOption(argEntries, currentShortOption.name)
+          !isBooleanShortOption(booleans, currentShortOption.name)
         ) {
           applyShortOptionValue(token.value, token.index)
           continue
         }
         applyShortOptionValue() // finalize without taking the positional as a value
       } else if (currentLongOption) {
-        if (!booleanLongOptionNames.has(currentLongOption.name!)) {
+        booleanNames ??= createBooleanNames(booleans, toKebab)
+        if (!isBooleanLongOption(booleans, booleanNames, currentLongOption.name)) {
           applyLongOptionValue(token.value, token.index)
           continue
         }
@@ -1537,6 +1508,32 @@ export function resolveArgs<A extends Args>(
 }
 
 /**
+ * Check a schema without a `parse` function, and throw when it has a mistake.
+ *
+ * @param rawArg - The argument key in the schema
+ * @param schema - The argument schema
+ * @param toKebab - Whether every option name is converted to kebab-case
+ * @throws {TypeError} When a `custom` one has no `parse` function, or an `enum` one no `choices`
+ * @throws {Error} When the type is not supported
+ */
+function checkSchema(rawArg: string, schema: ArgSchema, toKebab: boolean): void {
+  if (
+    typeof schema.parse === 'function' ||
+    (schema.type === 'enum' && Array.isArray(schema.choices))
+  ) {
+    return
+  }
+  const option = toKebab || schema.toKebab ? kebabnize(rawArg) : rawArg
+  if (schema.type === 'custom') {
+    throw new TypeError(`argument '${option}' should have a 'parse' function`)
+  }
+  if (schema.type === 'enum') {
+    throw new TypeError(`argument '${option}' should have a 'choices' array`)
+  }
+  throw new Error(`Unsupported argument type '${schema.type}' for option '${option}'`)
+}
+
+/**
  * Create the option of an option token, without its value.
  *
  * @param token - The option token
@@ -1655,19 +1652,60 @@ function findActualInputNames(
 }
 
 /**
- * Check whether a schema has a boolean option with a short name.
+ * Make the long names of the boolean options.
  *
- * @param argEntries - The entries of the schema
- * @param name - The short name
- * @returns Whether a boolean option of the schema has the short name.
+ * @param booleans - The entries of the boolean options of the schema
+ * @param toKebab - Whether every option name is converted to kebab-case
+ * @returns The names used on the command line, in the same order.
  */
-function isBooleanShortOption(
-  argEntries: [string, ArgSchema][],
+function createBooleanNames(booleans: [string, ArgSchema][], toKebab: boolean): string[] {
+  const names: string[] = []
+  for (let i = 0; i < booleans.length; i++) {
+    const rawArg = booleans[i][0]
+    names.push(toKebab || booleans[i][1].toKebab ? kebabnize(rawArg) : rawArg)
+  }
+  return names
+}
+
+/**
+ * Check whether a boolean option of the schema has a long name, or its negated form.
+ *
+ * @param booleans - The entries of the boolean options of the schema
+ * @param names - The long names of these options
+ * @param name - The name on the command line
+ * @returns Whether it is the name of a boolean option.
+ */
+function isBooleanLongOption(
+  booleans: [string, ArgSchema][],
+  names: string[],
   name: string | undefined
 ): boolean {
-  for (let i = 0; i < argEntries.length; i++) {
-    const schema = argEntries[i][1]
-    if (schema.short === name && schema.type === 'boolean') {
+  for (let i = 0; i < names.length; i++) {
+    if (name === names[i]) {
+      return true
+    }
+  }
+  if (typeof name !== 'string' || !name.startsWith('no-')) {
+    return false
+  }
+  for (let i = 0; i < names.length; i++) {
+    if (isNegatedName(name, names[i]) && booleans[i][1].negatable === true) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Check whether a boolean option of the schema has a short name.
+ *
+ * @param booleans - The entries of the boolean options of the schema
+ * @param name - The short name
+ * @returns Whether it is the short name of a boolean option.
+ */
+function isBooleanShortOption(booleans: [string, ArgSchema][], name: string | undefined): boolean {
+  for (let i = 0; i < booleans.length; i++) {
+    if (booleans[i][1].short === name) {
       return true
     }
   }

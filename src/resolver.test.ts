@@ -196,6 +196,17 @@ describe('resolveArgs', () => {
     expect(rest).toEqual([])
   })
 
+  test('the negated name of a boolean option takes a value unless the option is negatable', () => {
+    // without `negatable`, `--no-color` is a name that the schema does not have
+    const tokens = parseArgs(['--no-color', 'x', 'y'])
+    const plain = resolveArgs({ color: { type: 'boolean' } }, tokens)
+    expect(plain.values).toEqual({})
+    expect(plain.positionals).toEqual(['y'])
+    const negatable = resolveArgs({ color: { type: 'boolean', negatable: true } }, tokens)
+    expect(negatable.values).toEqual({ color: false })
+    expect(negatable.positionals).toEqual(['x', 'y'])
+  })
+
   test('long option matching a short alias does not satisfy required option', () => {
     const tokens = parseArgs(['--o=example.com'])
     const { error } = resolveArgs(args, tokens)
