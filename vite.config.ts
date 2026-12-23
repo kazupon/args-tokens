@@ -6,26 +6,29 @@ import {
   defineLintConfig
 } from '@kazupon/vp-config'
 
+const packOptions = {
+  outDir: 'lib',
+  clean: true,
+  dts: true,
+  fixedExtension: false,
+  // the declaration files keep the JSDoc, which editors show
+  outputOptions: { comments: { jsdoc: false } },
+  hooks: {
+    'build:done': lintJsrExports()
+  }
+}
+
 export default defineConfig({
   staged: {
     '*': 'vp check --fix'
   },
-  pack: {
-    entry: [
-      'src/index.ts',
-      'src/parser.ts',
-      'src/resolver.ts',
-      'src/utils.ts',
-      'src/combinators.ts'
-    ],
-    outDir: 'lib',
-    clean: true,
-    dts: true,
-    fixedExtension: false,
-    hooks: {
-      'build:done': lintJsrExports()
-    }
-  },
+  // the main entry reads two files, itself and the one that it shares with the resolver and the
+  // combinators. The parser and the utilities are built apart, with a copy of their functions in the
+  // shared file: they have no class and no state, so the copies do not differ
+  pack: [
+    { ...packOptions, entry: ['src/index.ts', 'src/resolver.ts', 'src/combinators.ts'] },
+    { ...packOptions, entry: ['src/parser.ts', 'src/utils.ts'] }
+  ],
   test: {
     projects: [
       {
