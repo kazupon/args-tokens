@@ -79,6 +79,27 @@ describe('resolveArgs', () => {
     })
   })
 
+  test.each([
+    { label: 'no option', argv: [] },
+    { label: 'another long option', argv: ['--verbose'] },
+    { label: 'another short option', argv: ['-v'] },
+    { label: 'the no- form of an option that is not negatable', argv: ['--no-force'] }
+  ])('missing required options with $label', ({ argv }) => {
+    const { error, explicit } = resolveArgs(
+      {
+        force: { type: 'boolean', short: 'f', required: true },
+        color: { type: 'boolean', negatable: true, required: true },
+        verbose: { type: 'boolean', short: 'v' }
+      },
+      parseArgs(argv)
+    )
+    expect(error?.errors.map(e => (e as Error).message)).toEqual([
+      "Option '--force' or '-f' is required",
+      "Option '--color' is required"
+    ])
+    expect(explicit).toMatchObject({ force: false, color: false })
+  })
+
   test('missing defaultable option', () => {
     const argv = ['dev', '--host=example.com']
     const tokens = parseArgs(argv)
@@ -7150,6 +7171,11 @@ describe('passthrough', () => {
       argv: ['--no-quiet', 'x'],
       indices: [2, 3]
     },
+    {
+      label: 'the no- form of an option that is not negatable, after the option itself',
+      argv: ['--quiet', '--no-quiet'],
+      indices: [3]
+    },
     { label: 'the camelCase name of a toKebab option', argv: ['--dryRun'], indices: [2] },
     { label: 'a positional that the schema does not take', argv: ['extra'], indices: [2] },
     { label: 'a group with an option not in the schema', argv: ['-qk'], indices: [2] },
@@ -7228,6 +7254,13 @@ describe('passthrough', () => {
       token => token.name !== 'internal'
     )
     expect(resolveArgs({}, tokens, { passthrough: true }).passthroughIndices).toEqual([0, 2])
+  })
+
+  test('gives each index once, when many tokens have the same index', () => {
+    // such as the tokens of two calls of `parseArgs()`
+    const tokens = [...parseArgs(['--file']), ...parseArgs(['ok'])]
+    expect(tokens.map(token => token.index)).toEqual([0, 0])
+    expect(resolveArgs({}, tokens, { passthrough: true }).passthroughIndices).toEqual([0])
   })
 
   test('gives no passthroughIndices without passthrough or with false', () => {
