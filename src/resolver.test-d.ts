@@ -599,6 +599,17 @@ test('ArgValues of type parameters can be converted with as to that of related a
   expectTypeOf(merge<Name, Globals>).returns.toEqualTypeOf<{ name: string; help?: boolean }>()
 })
 
+test('ArgValues of other arguments are not accepted in an object that holds them', () => {
+  interface Context<A extends Args> {
+    values: ArgValues<A>
+  }
+  type Name = { name: { type: 'string' } }
+  type NameAndPort = { name: { type: 'string' }; port: { type: 'number'; required: true } }
+
+  expectTypeOf<Context<NameAndPort>>().toExtend<Context<Name>>()
+  expectTypeOf<Context<Name>>().not.toExtend<Context<NameAndPort>>()
+})
+
 test('ArgExplicitlyProvided', () => {
   type Args = {
     name: {
