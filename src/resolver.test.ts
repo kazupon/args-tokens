@@ -79,6 +79,27 @@ describe('resolveArgs', () => {
     })
   })
 
+  test.each([
+    { label: 'no option', argv: [] },
+    { label: 'another long option', argv: ['--verbose'] },
+    { label: 'another short option', argv: ['-v'] },
+    { label: 'the no- form of an option that is not negatable', argv: ['--no-force'] }
+  ])('missing required options with $label', ({ argv }) => {
+    const { error, explicit } = resolveArgs(
+      {
+        force: { type: 'boolean', short: 'f', required: true },
+        color: { type: 'boolean', negatable: true, required: true },
+        verbose: { type: 'boolean', short: 'v' }
+      },
+      parseArgs(argv)
+    )
+    expect(error?.errors.map(e => (e as Error).message)).toEqual([
+      "Option '--force' or '-f' is required",
+      "Option '--color' is required"
+    ])
+    expect(explicit).toMatchObject({ force: false, color: false })
+  })
+
   test('missing defaultable option', () => {
     const argv = ['dev', '--host=example.com']
     const tokens = parseArgs(argv)
@@ -173,6 +194,17 @@ describe('resolveArgs', () => {
     })
     expect(positionals).toEqual(['dev'])
     expect(rest).toEqual([])
+  })
+
+  test('the negated name of a boolean option takes a value unless the option is negatable', () => {
+    // without `negatable`, `--no-color` is a name that the schema does not have
+    const tokens = parseArgs(['--no-color', 'x', 'y'])
+    const plain = resolveArgs({ color: { type: 'boolean' } }, tokens)
+    expect(plain.values).toEqual({})
+    expect(plain.positionals).toEqual(['y'])
+    const negatable = resolveArgs({ color: { type: 'boolean', negatable: true } }, tokens)
+    expect(negatable.values).toEqual({ color: false })
+    expect(negatable.positionals).toEqual(['x', 'y'])
   })
 
   test('long option matching a short alias does not satisfy required option', () => {
@@ -4941,6 +4973,69 @@ describe('conflicts', () => {
   })
 })
 
+describe('a schema that changes while the arguments are resolved', () => {
+  test('a parse function that makes its option take many values', () => {
+    // `multiple` is read again for each value: the first one, which is empty, is replaced by the list
+    const args = {
+      tag: {
+        type: 'string',
+        parse: (value: string) => {
+          if (value === 'b') {
+            ;(args.tag as ArgSchema).multiple = true
+          }
+          return value
+        }
+      }
+    } satisfies Args
+
+    const { values, error } = resolveArgs(args, parseArgs(['--tag=', '--tag=b']))
+
+    expect(error).toBeUndefined()
+    expect(values).toEqual({ tag: ['b'] })
+  })
+
+  test('a parse function that makes an option a positional argument', () => {
+    // `target` was an option when the required positional arguments were counted, so it does not
+    // leave the last value to `output`
+    const args = {
+      source: {
+        type: 'positional',
+        required: false,
+        parse: (value: string) => {
+          ;(args.target as ArgSchema).type = 'positional'
+          return value
+        }
+      },
+      target: { type: 'string', required: false },
+      output: { type: 'positional' }
+    } satisfies Args
+
+    const { values, error } = resolveArgs(args, parseArgs(['one', 'two']))
+
+    expect(values).toEqual({ source: 'one', target: 'two' })
+    const errors = error?.errors as ArgResolveError[] | undefined
+    expect(errors?.map(e => e.message)).toEqual(["Positional argument 'output' is required"])
+  })
+
+  test('a getter that deletes the next argument', () => {
+    // each name is read with its schema, so the deleted one is left out and the others keep theirs
+    const args: Args = {
+      get first(): ArgSchema {
+        delete args.second
+        return { type: 'boolean' }
+      },
+      second: { type: 'string' },
+      third: { type: 'boolean' }
+    }
+
+    const { values, error, explicit } = resolveArgs(args, parseArgs(['--third']))
+
+    expect(error).toBeUndefined()
+    expect(values).toEqual({ third: true })
+    expect(explicit).toEqual({ first: false, third: true })
+  })
+})
+
 describe('boolean inline value', () => {
   const args = {
     silent: {
@@ -7087,6 +7182,11 @@ describe('passthrough', () => {
       argv: ['--no-quiet', 'x'],
       indices: [2, 3]
     },
+    {
+      label: 'the no- form of an option that is not negatable, after the option itself',
+      argv: ['--quiet', '--no-quiet'],
+      indices: [3]
+    },
     { label: 'the camelCase name of a toKebab option', argv: ['--dryRun'], indices: [2] },
     { label: 'a positional that the schema does not take', argv: ['extra'], indices: [2] },
     { label: 'a group with an option not in the schema', argv: ['-qk'], indices: [2] },
@@ -7165,6 +7265,13 @@ describe('passthrough', () => {
       token => token.name !== 'internal'
     )
     expect(resolveArgs({}, tokens, { passthrough: true }).passthroughIndices).toEqual([0, 2])
+  })
+
+  test('gives each index once, when many tokens have the same index', () => {
+    // such as the tokens of two calls of `parseArgs()`
+    const tokens = [...parseArgs(['--file']), ...parseArgs(['ok'])]
+    expect(tokens.map(token => token.index)).toEqual([0, 0])
+    expect(resolveArgs({}, tokens, { passthrough: true }).passthroughIndices).toEqual([0])
   })
 
   test('gives no passthroughIndices without passthrough or with false', () => {

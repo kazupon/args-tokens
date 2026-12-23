@@ -199,6 +199,21 @@ test('an enum argument without choices throws, whether or not it is given', () =
   )
 })
 
+test('reads the schema before the arguments', () => {
+  // an iterator that gives the arguments may change the options
+  const options: { args: Args } = { args: { help: { type: 'boolean' } } }
+  const argv = ['--help']
+  Object.defineProperty(argv, Symbol.iterator, {
+    value: function* () {
+      options.args = {}
+      yield '--help'
+    }
+  })
+  const { values, error } = parse(argv, options)
+  expect(error).toBeUndefined()
+  expect(values).toEqual({ help: true })
+})
+
 describe('passthrough', () => {
   const args = {
     script: { type: 'positional' },

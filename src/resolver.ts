@@ -10,7 +10,7 @@
  */
 
 import { PURE_PARSE } from './internal.ts'
-import { hasLongOptionPrefix, isShortOption } from './parser.ts'
+import { isShortOption } from './parser.ts'
 import { formatChoices, kebabnize } from './utils.ts'
 
 import type { ArgToken } from './parser.ts'
@@ -974,14 +974,32 @@ export interface ResolveArgs {
 
 const SKIP_POSITIONAL_DEFAULT = -1
 
-const ARG_TYPES: ReadonlySet<string> = new Set([
-  'string',
-  'boolean',
-  'number',
-  'enum',
-  'positional',
-  'custom'
-])
+/**
+ * How the raw name of an option token is written: neither form, such as the `--` of `--==`, a long
+ * one, such as `--foo`, or a short one, such as `-f`.
+ */
+const OTHER_FORM = 0
+const LONG_FORM = 1
+const SHORT_FORM = 2
+
+/**
+ * An option on the command line, with the value that it takes.
+ */
+interface GivenOption {
+  form: typeof OTHER_FORM | typeof LONG_FORM | typeof SHORT_FORM
+  name: string | undefined
+  rawName: string
+  index: number
+  value: string | undefined
+  inlineValue: boolean | undefined
+  /** Whether an option of the schema matches it. */
+  matched: boolean
+  /** The index of the argument that it takes as its value, or -1. */
+  valueIndex: number
+}
+
+/** What reading a value gives when it is not valid, after its error is added. */
+const INVALID: unique symbol = Symbol('invalid')
 
 /**
  * Tracks which arguments were explicitly provided by the user.
@@ -1123,462 +1141,411 @@ export function resolveArgs<A extends Args>(
       ? Math.max(skipPositional, SKIP_POSITIONAL_DEFAULT)
       : SKIP_POSITIONAL_DEFAULT
 
-  const rest = [] as string[]
-  // with `passthrough` only: for each option token that takes a positional argument as its value,
-  // the position of the option token in `optionTokens`, then the index of the argument
-  const takenValues: number[] | undefined = passthrough ? [] : undefined
+  // `Object.keys()` is only for speed: until it has listed the names of an object of the same shape,
+  // V8 reads the entries by a slow call
+  const argEntries = Object.keys(args).length > 0 ? Object.entries(args) : []
 
-  const optionTokens: ArgToken[] = []
-  const positionalTokens: ArgToken[] = []
-  const argEntries = Object.entries(args)
-
-  let currentLongOption: ArgToken | undefined
-  let currentShortOption: ArgToken | undefined
-  // without shortGrouping, the names of the other letters of the current short option group
-  let shortLetters: string | undefined
-
-  function getOptionName(rawArg: string, schema: ArgSchema): string {
-    return toKebab || schema.toKebab ? kebabnize(rawArg) : rawArg
-  }
-
-  function toShortValue(): string | undefined {
-    const value = shortLetters
-    shortLetters = undefined
-    return value
-  }
-
-  function applyLongOptionValue(value?: string): void {
-    if (currentLongOption) {
-      currentLongOption.value = value
-      optionTokens.push(currentLongOption)
-      currentLongOption = undefined
+  // before resolving any argument, report the mistakes in the schema, whether or not the argument
+  // is given
+  const booleans: [string, ArgSchema][] = []
+  for (let i = 0; i < argEntries.length; i++) {
+    const entry = argEntries[i]
+    const schema = entry[1]
+    const type = schema.type
+    if (type === 'boolean') {
+      booleans.push(entry)
+    } else if (type !== 'string' && type !== 'positional' && type !== 'number') {
+      // an argument with a `parse` function is resolved by it, whatever its type, and an `enum` one
+      // then needs no `choices`
+      checkSchema(entry[0], schema, toKebab)
     }
   }
-
-  function applyShortOptionValue(value?: string): void {
-    if (currentShortOption) {
-      currentShortOption.value = value ?? toShortValue()
-      optionTokens.push(currentShortOption)
-      currentShortOption = undefined
-    }
-  }
+  // the long names of the boolean options, made once, and only when an option without a value has a
+  // positional argument after it
+  let booleanNames: string[] | undefined
 
   /**
    * analyze phase to resolve value
-   * separate tokens into positionals, long and short options, after that resolve values
+   * separate tokens into positionals and options, after that resolve values
    */
 
-  const booleanLongOptionNames = new Set<string>()
-  // before resolving any argument, report the mistakes in the schema, whether or not the argument
-  // is given, and collect the long names of the boolean options. This loop runs on every call, so
-  // it does both in one pass and reads each entry by index: destructuring an entry allocates
-  for (let i = 0; i < argEntries.length; i++) {
-    const entry = argEntries[i]
-    const rawArg = entry[0]
-    const schema = entry[1]
-    // an argument with a `parse` function is resolved by it, whatever its type, and an `enum` one
-    // then needs no `choices`. The name in the error is made only when it is thrown: with
-    // `toKebab`, making it calls `kebabnize()`
-    if (typeof schema.parse !== 'function') {
-      if (schema.type === 'custom') {
-        throw new TypeError(
-          `argument '${getOptionName(rawArg, schema)}' should have a 'parse' function`
-        )
-      }
-      if (schema.type === 'enum' && !Array.isArray(schema.choices)) {
-        throw new TypeError(
-          `argument '${getOptionName(rawArg, schema)}' should have a 'choices' array`
-        )
-      }
-      if (!ARG_TYPES.has(schema.type)) {
-        throw new Error(
-          `Unsupported argument type '${schema.type}' for option '${getOptionName(rawArg, schema)}'`
-        )
-      }
-    }
-    if (schema.type !== 'boolean') {
-      continue
-    }
-    const arg = toKebab || schema.toKebab ? kebabnize(rawArg) : rawArg
-    booleanLongOptionNames.add(arg)
-    if (schema.negatable === true) {
-      booleanLongOptionNames.add(`no-${arg}`)
-    }
-  }
+  const rest: string[] = []
+  const positionals: string[] = []
+  // with `passthrough` only: the index of each positional argument in `positionals`
+  const positionalIndexes: number[] | undefined = passthrough ? [] : undefined
+  // the options, in the order of the tokens
+  const options: GivenOption[] = []
+  // the last of the options, while the next token may still give its value. Without shortGrouping,
+  // the value of a short option collects the names of the other letters of its group
+  let current: GivenOption | undefined
   let terminated = false
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]
-    if (token.kind === 'positional') {
+    const kind = token.kind
+    if (kind === 'positional') {
       // after the option terminator, every argument goes to `rest`, even an empty one
       if (terminated) {
         rest.push(token.value!)
         continue
       }
-      if (currentShortOption) {
-        const isBoolean = isBooleanShortOption(argEntries, currentShortOption.name)
+      if (current !== undefined) {
+        const option = current
+        current = undefined
         // without shortGrouping, the other letters of the group are already the value of its first option
-        if (isBoolean || shortLetters !== undefined) {
-          positionalTokens.push({ ...token })
-          applyShortOptionValue() // finalize without taking the positional as a value
-        } else {
-          applyShortOptionValue(token.value)
-          if (takenValues !== undefined) {
-            takenValues.push(optionTokens.length - 1, token.index)
+        if (option.value === undefined) {
+          const isBoolean =
+            option.form === SHORT_FORM
+              ? isBooleanShortOption(booleans, option.name)
+              : isBooleanLongOption(
+                  booleans,
+                  (booleanNames ??= createBooleanNames(booleans, toKebab)),
+                  option.name
+                )
+          if (!isBoolean) {
+            option.value = token.value
+            option.valueIndex = token.index
+            continue
           }
         }
-      } else if (currentLongOption) {
-        if (booleanLongOptionNames.has(currentLongOption.name!)) {
-          positionalTokens.push({ ...token })
-          applyLongOptionValue() // finalize boolean without value
-        } else {
-          applyLongOptionValue(token.value)
-          if (takenValues !== undefined) {
-            takenValues.push(optionTokens.length - 1, token.index)
-          }
-        }
-      } else {
-        positionalTokens.push({ ...token })
       }
-    } else if (token.kind === 'option') {
-      if (token.rawName) {
-        // `--==` and `--=x=y` give a long option with an empty name, whose raw name is `--`
-        if (token.rawName.startsWith('--')) {
-          // check if previous long or short option is not resolved, before this one is added
-          applyLongOptionValue()
-          applyShortOptionValue()
-          if (token.inlineValue) {
-            optionTokens.push({ ...token })
-          } else {
-            currentLongOption = { ...token }
-          }
-        } else if (isShortOption(token.rawName)) {
-          if (currentShortOption) {
-            if (currentShortOption.index === token.index) {
-              if (shortGrouping) {
-                currentShortOption.value = token.value
-                optionTokens.push(currentShortOption)
-                currentShortOption = { ...token }
-              } else {
-                shortLetters = (shortLetters ?? '') + (token.name ?? '')
-              }
-            } else {
-              currentShortOption.value = toShortValue()
-              optionTokens.push(currentShortOption)
-              currentShortOption = { ...token }
-            }
-            // check if previous long option is not resolved
-            applyLongOptionValue()
-          } else {
-            currentShortOption = { ...token }
-            // check if previous long option is not resolved
-            applyLongOptionValue()
-          }
-        }
-      } else {
-        // short option value
-        if (currentShortOption && currentShortOption.index == token.index) {
+      positionals.push(token.value!)
+      if (positionalIndexes !== undefined) {
+        positionalIndexes.push(token.index)
+      }
+      continue
+    }
+    if (kind !== 'option') {
+      if (kind === 'option-terminator') {
+        terminated = true
+      }
+      current = undefined
+      continue
+    }
+    const rawName = token.rawName
+    if (!rawName) {
+      // the value of a short option, such as `1` of `-x=1`
+      if (current !== undefined) {
+        if (current.form !== SHORT_FORM) {
+          current = undefined
+        } else if (current.index == token.index) {
           // without shortGrouping, the other letters of the group come before the value and are part of it
-          const letters = toShortValue()
-          currentShortOption.value =
+          const letters = current.value
+          current.value =
             letters === undefined
               ? token.value
               : `${letters}${token.inlineValue ? '=' : ''}${token.value ?? ''}`
-          currentShortOption.inlineValue = token.inlineValue
-          optionTokens.push(currentShortOption)
-          currentShortOption = undefined
+          current.inlineValue = token.inlineValue
+          current = undefined
         }
-        // check if previous long option is not resolved
-        applyLongOptionValue()
       }
-    } else {
-      if (token.kind === 'option-terminator') {
-        terminated = true
+    } else if (rawName.startsWith('--')) {
+      // `--==` and `--=x=y` give a long option with an empty name, whose raw name is `--`
+      const option = createGivenOption(token, rawName, rawName.length > 2 ? LONG_FORM : OTHER_FORM)
+      options.push(option)
+      if (token.inlineValue) {
+        option.value = token.value
+        current = undefined
+      } else {
+        current = option
       }
-      // check if previous option is not resolved
-      applyLongOptionValue()
-      applyShortOptionValue()
+    } else if (isShortOption(rawName)) {
+      if (current !== undefined && current.form === SHORT_FORM && current.index === token.index) {
+        if (!shortGrouping) {
+          current.value = (current.value ?? '') + (token.name ?? '')
+          continue
+        }
+        current.value = token.value
+      }
+      current = createGivenOption(token, rawName, SHORT_FORM)
+      options.push(current)
     }
   }
-
-  /**
-   * check if the last long or short option is not resolved
-   */
-
-  applyLongOptionValue()
-  applyShortOptionValue()
 
   /**
    * resolve values
    */
 
-  const values = Object.create(null) as ArgValues<A>
+  const values = Object.create(null) as Record<string, unknown>
+  const explicit = Object.create(null) as Record<string, boolean>
   const errors: Error[] = []
-  // with `passthrough` only: whether each option token matches the schema
-  const matched: Uint8Array | undefined = passthrough
-    ? new Uint8Array(optionTokens.length)
-    : undefined
-  const explicit = Object.create(null) as ArgExplicitlyProvided<A>
-  let requiredPositionalsAfter: Record<string, number> | undefined
+  // the positions in the schemas of the arguments that are given
+  const givenSchemas: number[] = []
+  let requiredPositionalsAfter: number[] | undefined
 
-  const positionalItemCount =
-    skipPositionalIndex > SKIP_POSITIONAL_DEFAULT ? countPositionalTokens(tokens) : 0
-  function getPositionalSkipIndex() {
-    return Math.min(skipPositionalIndex, positionalItemCount)
-  }
+  // the position in `positionals` of the next one for the schema
+  let position =
+    skipPositionalIndex > SKIP_POSITIONAL_DEFAULT
+      ? Math.min(Math.floor(skipPositionalIndex) + 1, positionals.length)
+      : 0
 
-  function getRequiredPositionalsAfter(rawArg: string): number {
-    requiredPositionalsAfter ??= createRequiredPositionalsAfter(argEntries)
-    return requiredPositionalsAfter[rawArg] ?? 0
-  }
-
-  let positionalsCount = 0
-  // this loop also runs on every call, so it reads each entry by index, as the loop that checks
-  // the schemas does
-  for (let argIndex = 0; argIndex < argEntries.length; argIndex++) {
-    const entry = argEntries[argIndex]
+  for (let i = 0; i < argEntries.length; i++) {
+    const entry = argEntries[i]
     const rawArg = entry[0]
     const schema = entry[1]
-    const arg = getOptionName(rawArg, schema)
+    const arg = toKebab || schema.toKebab ? kebabnize(rawArg) : rawArg
+    const type = schema.type
+    let given = false
 
-    // initialize explicit state for all options.
-    // keyof explicit is generic and cannot be indexed for settings value.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(kazupon): Allow any type for resolving
-    ;(explicit as any)[rawArg] = false
-
-    if (schema.type === 'positional') {
-      if (skipPositionalIndex > SKIP_POSITIONAL_DEFAULT) {
-        while (positionalsCount <= getPositionalSkipIndex()) {
-          positionalsCount++
-        }
-      }
-
+    if (type === 'positional') {
+      const available = positionals.length - position
       if (schema.multiple) {
-        const availablePositionals = Math.max(positionalTokens.length - positionalsCount, 0)
-        const positionalsToConsume =
-          availablePositionals > 0
-            ? Math.max(availablePositionals - getRequiredPositionalsAfter(rawArg), 0)
-            : 0
-        if (positionalsToConsume > 0) {
-          const endPositionals = positionalsCount + positionalsToConsume
+        let count = 0
+        if (available > 0) {
+          requiredPositionalsAfter ??= countRequiredPositionalsAfter(argEntries)
+          count = Math.max(available - requiredPositionalsAfter[argEntries.length - 1 - i], 0)
+        }
+        if (count > 0) {
+          const end = position + count
           if (typeof schema.parse === 'function') {
             const parsed: unknown[] = []
-            for (let i = positionalsCount; i < endPositionals; i++) {
-              const p = positionalTokens[i]
-              const [parsedValue, error] = parseSchemaValue(p.value!, rawArg, arg, schema)
-              if (error) {
-                errors.push(error)
-              } else {
-                parsed.push(parsedValue)
+            for (; position < end; position++) {
+              const value = parseSchemaValue(positionals[position], rawArg, arg, schema, errors)
+              if (value !== INVALID) {
+                parsed.push(value)
               }
             }
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(kazupon): Allow any type for resolving
-            ;(values as any)[rawArg] = parsed
+            values[rawArg] = parsed
           } else {
-            const valuesArray: string[] = []
-            for (let i = positionalsCount; i < endPositionals; i++) {
-              valuesArray.push(positionalTokens[i].value!)
-            }
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(kazupon): Allow any type for resolving
-            ;(values as any)[rawArg] = valuesArray
+            values[rawArg] = positionals.slice(position, end)
+            position = end
           }
-          positionalsCount = endPositionals
-          // mark as explicitly set when positional arguments are provided.
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(sushichan044): Allow any type for resolving
-          ;(explicit as any)[rawArg] = true
+          given = true
         } else if (schema.required) {
           errors.push(createRequireError(rawArg, arg, schema))
         } else if (hasDefault(schema)) {
           // no value is left for the argument, as for a single-value positional argument
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(kazupon): Allow any type for resolving
-          ;(values as any)[rawArg] = getDefaultValue(schema)
+          values[rawArg] = getDefaultValue(schema)
         }
       } else {
-        const positional = positionalTokens[positionalsCount]
-
-        if (shouldRequireMissingSinglePositional(schema)) {
-          if (positional != null) {
-            resolveSinglePositionalValue(values, errors, rawArg, arg, schema, positional)
-            // mark as explicitly set when positional argument is provided.
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(sushichan044): Allow any type for resolving
-            ;(explicit as any)[rawArg] = true
-            positionalsCount++
+        const required = shouldRequireMissingSinglePositional(schema)
+        if (available > 0 && !required) {
+          requiredPositionalsAfter ??= countRequiredPositionalsAfter(argEntries)
+          given = available > requiredPositionalsAfter[argEntries.length - 1 - i]
+        } else {
+          given = available > 0
+        }
+        if (given) {
+          const value = positionals[position++]
+          if (typeof schema.parse === 'function') {
+            const parsed = parseSchemaValue(value, rawArg, arg, schema, errors)
+            if (parsed !== INVALID) {
+              values[rawArg] = parsed
+            }
           } else {
-            errors.push(createRequireError(rawArg, arg, schema))
+            values[rawArg] = value
           }
-          continue
+        } else if (required) {
+          errors.push(createRequireError(rawArg, arg, schema))
+        } else if (hasDefault(schema)) {
+          values[rawArg] = schema.default
         }
-
-        if (positional != null) {
-          const requiredPositionals = getRequiredPositionalsAfter(rawArg)
-          const availablePositionals = Math.max(positionalTokens.length - positionalsCount, 0)
-
-          if (availablePositionals > requiredPositionals) {
-            resolveSinglePositionalValue(values, errors, rawArg, arg, schema, positional)
-            // mark as explicitly set when positional argument is provided.
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(sushichan044): Allow any type for resolving
-            ;(explicit as any)[rawArg] = true
-            positionalsCount++
-            continue
-          }
-        }
-
-        if (hasDefault(schema)) {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(kazupon): Allow any type for resolving
-          ;(values as any)[rawArg] = schema.default
-        }
+      }
+      explicit[rawArg] = given
+      if (given) {
+        givenSchemas.push(i)
       }
       continue
     }
 
-    if (schema.required) {
-      let found = false
-      for (let i = 0; i < optionTokens.length; i++) {
-        const token = optionTokens[i]
-        if (
-          (schema.short &&
-            token.name === schema.short &&
-            token.rawName != undefined &&
-            isShortOption(token.rawName)) ||
-          checkLongTokenName(arg, schema, token)
-        ) {
-          found = true
-          break
-        }
-      }
-      if (!found) {
-        errors.push(createRequireError(rawArg, arg, schema))
-        continue
-      }
+    if (schema.required && !isRequiredOptionGiven(options, arg, schema)) {
+      errors.push(createRequireError(rawArg, arg, schema))
+      explicit[rawArg] = false
+      continue
     }
 
     // whether a value is resolved from the command line: what `parse` returns is the value, even
     // `undefined` or `null`, so the default is not used for it
     let resolved = false
-    for (let i = 0; i < optionTokens.length; i++) {
-      const token = optionTokens[i]
-
+    let value: unknown
+    let short = options.length === 0 ? undefined : schema.short
+    let negatable = type === 'boolean' && options.length > 0 && schema.negatable === true
+    for (let j = 0; j < options.length; j++) {
+      const option = options[j]
       if (
-        checkLongTokenName(arg, schema, token) ||
-        (schema.short === token.name && token.rawName != undefined && isShortOption(token.rawName))
+        option.form === LONG_FORM
+          ? option.name !== arg && !(negatable && isNegatedName(option.name, arg))
+          : option.form !== SHORT_FORM || option.name !== short
       ) {
-        // the schema takes the token, even if its value is rejected below
-        if (matched !== undefined) {
-          matched[i] = 1
-        }
-        // mark as explicitly set when we find a matching token, even if its value is rejected below
-        // keyof explicit is generic and cannot be indexed for settings value.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(kazupon): Allow any type for resolving
-        ;(explicit as any)[rawArg] = true
+        continue
+      }
+      // the option is given and the schema takes it, even if its value is rejected below
+      option.matched = true
+      given = true
 
+      let parsed: unknown = INVALID
+      if (schema.type !== 'boolean' && option.value === undefined) {
         // an option given without a value (not an empty one such as `--name=`) is a missing value,
         // also when it is required: the option itself was given
-        const missing = schema.type !== 'boolean' && token.value === undefined
-        if (!missing) {
-          const invalid = validateRequire(token, rawArg, arg, schema)
-          if (invalid) {
-            errors.push(invalid)
-            continue
-          }
-        }
-
-        const [parsedValue, error] = missing
-          ? [
-              undefined,
-              createMissingValueError(
-                rawArg,
-                arg,
-                schema,
-                findOptionLikeNextArgument(tokens, optionTokens, i, argEntries, toKebab)
-              )
-            ]
-          : parse(token, rawArg, arg, schema)
-        if (error) {
-          errors.push(error)
+        errors.push(
+          createMissingValueError(
+            rawArg,
+            arg,
+            schema,
+            findOptionLikeNextArgument(tokens, options, j, argEntries, toKebab)
+          )
+        )
+      } else if (schema.required && schema.type !== 'boolean' && !option.value) {
+        errors.push(createRequireError(rawArg, arg, schema))
+      } else {
+        parsed = parse(option, rawArg, arg, schema, errors)
+        // a `parse` function may change the schema
+        short = schema.short
+        negatable = schema.type === 'boolean' && schema.negatable === true
+      }
+      if (parsed !== INVALID) {
+        if (schema.multiple) {
+          value ||= []
+          ;(value as unknown[]).push(parsed)
         } else {
-          resolved = true
-          if (schema.multiple) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(kazupon): Allow any type for resolving
-            ;(values as any)[rawArg] ||= []
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- NOTE(kazupon): Allow any type for resolving
-            ;(values as any)[rawArg].push(parsedValue)
-          } else {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(kazupon): Allow any type for resolving
-            ;(values as any)[rawArg] = parsedValue
-          }
+          value = parsed
         }
+        resolved = true
       }
     }
 
-    if (!resolved && schema.default != null) {
+    if (resolved) {
+      values[rawArg] = value
+    } else if (schema.default != null) {
       if (hasDefaultOutsideChoices(schema)) {
         // a mistake in the schema: report the default instead of using it
         errors.push(createDefaultChoiceError(rawArg, arg, schema))
       } else {
-        // check if the default value is in values
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- NOTE(kazupon): Allow any type for resolving
-        ;(values as any)[rawArg] = getDefaultValue(schema)
+        values[rawArg] = getDefaultValue(schema)
       }
+    }
+    explicit[rawArg] = given
+    if (given) {
+      givenSchemas.push(i)
     }
   }
 
   // check for conflicts, with the schema as it is now, since a `parse` function may change it. The
   // names of the options as given, which the error shows, are found only for a conflict
-  if (hasGivenConflicts(argEntries, explicit)) {
+  if (hasConflicts(argEntries, givenSchemas)) {
     errors.push(
       ...checkConflicts(
         args,
-        explicit,
+        explicit as ArgExplicitlyProvided<A>,
         toKebab,
-        findActualInputNames(argEntries, optionTokens, toKebab)
+        findActualInputNames(argEntries, options, toKebab)
       )
     )
   }
 
-  const positionals = positionalTokens.map(token => token.value!)
-  const error = errors.length > 0 ? new AggregateError(errors) : undefined
-  if (matched === undefined || takenValues === undefined) {
-    return { values, positionals, rest, error, explicit }
-  }
-  return {
-    values,
+  const result = {
+    values: values as ArgValues<A>,
     positionals,
     rest,
-    error,
-    explicit,
+    error: errors.length > 0 ? new AggregateError(errors) : undefined,
+    explicit: explicit as ArgExplicitlyProvided<A>
+  }
+  if (positionalIndexes === undefined) {
+    return result
+  }
+  return {
+    ...result,
     passthroughIndices: collectPassthroughIndices(
       tokens,
-      optionTokens,
-      matched,
-      takenValues,
-      positionalTokens,
+      options,
+      positionalIndexes,
       // the positional arguments up to `skipPositional` are skipped even when the schema has no
-      // positional argument, which is when `positionalsCount` does not count them. They are
-      // counted as the loop that skips them does: a fractional one skips up to the integer
-      // below it, and `NaN` skips none
-      Math.max(
-        positionalsCount,
-        skipPositionalIndex > SKIP_POSITIONAL_DEFAULT ? Math.floor(skipPositionalIndex) + 1 : 0
-      ),
+      // positional argument
+      position,
       rest.length
     )
   }
 }
 
 /**
- * Check whether an option token is the long form of an option, or its negated form.
+ * Check a schema without a `parse` function, and throw when it has a mistake.
  *
- * @param option - The option name used on the command line (after `toKebab` conversion)
+ * @param rawArg - The argument key in the schema
  * @param schema - The argument schema
- * @param token - The option token
- * @returns Whether the token is the long form or the negated form of the option.
+ * @param toKebab - Whether every option name is converted to kebab-case
+ * @throws {TypeError} When a `custom` one has no `parse` function, or an `enum` one no `choices`
+ * @throws {Error} When the type is not supported
  */
-function checkLongTokenName(option: string, schema: ArgSchema, token: ArgToken): boolean {
-  if (token.rawName == undefined || !hasLongOptionPrefix(token.rawName)) {
-    return false
+function checkSchema(rawArg: string, schema: ArgSchema, toKebab: boolean): void {
+  if (
+    typeof schema.parse === 'function' ||
+    (schema.type === 'enum' && Array.isArray(schema.choices))
+  ) {
+    return
   }
+  const option = toKebab || schema.toKebab ? kebabnize(rawArg) : rawArg
+  if (schema.type === 'custom') {
+    throw new TypeError(`argument '${option}' should have a 'parse' function`)
+  }
+  if (schema.type === 'enum') {
+    throw new TypeError(`argument '${option}' should have a 'choices' array`)
+  }
+  throw new Error(`Unsupported argument type '${schema.type}' for option '${option}'`)
+}
 
-  return token.name === option || isNegatedToken(token, option, schema)
+/**
+ * Create the option of an option token, without its value.
+ *
+ * @param token - The option token
+ * @param rawName - The raw name of the token
+ * @param form - How the raw name is written
+ * @returns The option.
+ */
+function createGivenOption(
+  token: ArgToken,
+  rawName: string,
+  form: GivenOption['form']
+): GivenOption {
+  return {
+    form,
+    name: token.name,
+    rawName,
+    index: token.index,
+    value: undefined,
+    inlineValue: token.inlineValue,
+    matched: false,
+    valueIndex: -1
+  }
+}
+
+/**
+ * Check whether a name is the negated form of an option name: `no-` and the option name.
+ *
+ * @param name - The name to check
+ * @param option - The option name used on the command line
+ * @returns Whether the name is the negated form.
+ */
+function isNegatedName(name: string | undefined, option: string): boolean {
+  return (
+    name !== undefined &&
+    name.length === option.length + 3 &&
+    name.startsWith('no-') &&
+    name.endsWith(option)
+  )
+}
+
+/**
+ * Check whether a required option is given.
+ *
+ * @param options - The options on the command line
+ * @param arg - The option name used on the command line
+ * @param schema - The argument schema
+ * @returns Whether one of the options is the option of the schema.
+ */
+function isRequiredOptionGiven(options: GivenOption[], arg: string, schema: ArgSchema): boolean {
+  const short = schema.short
+  const negatable = schema.type === 'boolean' && schema.negatable === true
+  for (let i = 0; i < options.length; i++) {
+    const option = options[i]
+    if (
+      option.form === LONG_FORM
+        ? option.name === arg || (negatable && isNegatedName(option.name, arg))
+        : option.form === SHORT_FORM && !!short && option.name === short
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 /**
@@ -1586,15 +1553,12 @@ function checkLongTokenName(option: string, schema: ArgSchema, token: ArgToken):
  * the schemas as they are now, since a `parse` function may change them.
  *
  * @param argEntries - The argument schemas
- * @param explicit - Whether each argument is given
+ * @param given - The positions in the schemas of the arguments that are given
  * @returns Whether `checkConflicts()` may find a conflict.
  */
-function hasGivenConflicts(
-  argEntries: [string, ArgSchema][],
-  explicit: Record<string, boolean>
-): boolean {
-  for (let i = 0; i < argEntries.length; i++) {
-    if (argEntries[i][1].conflicts && explicit[argEntries[i][0]]) {
+function hasConflicts(argEntries: [string, ArgSchema][], given: number[]): boolean {
+  for (let i = 0; i < given.length; i++) {
+    if (argEntries[given[i]][1].conflicts) {
       return true
     }
   }
@@ -1606,13 +1570,13 @@ function hasGivenConflicts(
  * last option token that matches it, as `resolveArgs()` matches the tokens to read the values.
  *
  * @param argEntries - The argument schemas
- * @param optionTokens - The option tokens
+ * @param options - The options on the command line
  * @param toKebab - Whether every option name is converted to kebab-case
  * @returns The names as given, by the keys of the schema.
  */
 function findActualInputNames(
   argEntries: [string, ArgSchema][],
-  optionTokens: ArgToken[],
+  options: GivenOption[],
   toKebab: boolean
 ): Map<string, string> {
   const names = new Map<string, string>()
@@ -1622,15 +1586,15 @@ function findActualInputNames(
     if (schema.type === 'positional') {
       continue
     }
-    const option = toKebab || schema.toKebab ? kebabnize(rawArg) : rawArg
-    for (let j = 0; j < optionTokens.length; j++) {
-      const token = optionTokens[j]
+    const arg = toKebab || schema.toKebab ? kebabnize(rawArg) : rawArg
+    for (let j = 0; j < options.length; j++) {
+      const option = options[j]
       if (
-        checkLongTokenName(option, schema, token) ||
-        (schema.short === token.name && token.rawName != undefined && isShortOption(token.rawName))
+        option.form === LONG_FORM
+          ? option.name === arg || isNegatedOption(option, arg, schema)
+          : option.form === SHORT_FORM && option.name === schema.short
       ) {
-        const rawName = token.rawName!
-        names.set(rawArg, isShortOption(rawName) ? `-${token.name}` : rawName)
+        names.set(rawArg, option.form === SHORT_FORM ? `-${option.name}` : option.rawName)
       }
     }
   }
@@ -1638,19 +1602,44 @@ function findActualInputNames(
 }
 
 /**
- * Check whether a schema has a boolean option with a short name.
+ * Make the long names of the boolean options.
  *
- * @param argEntries - The entries of the schema
- * @param name - The short name
- * @returns Whether a boolean option of the schema has the short name.
+ * @param booleans - The entries of the boolean options of the schema
+ * @param toKebab - Whether every option name is converted to kebab-case
+ * @returns The names used on the command line, in the same order.
  */
-function isBooleanShortOption(
-  argEntries: [string, ArgSchema][],
+function createBooleanNames(booleans: [string, ArgSchema][], toKebab: boolean): string[] {
+  const names: string[] = []
+  for (let i = 0; i < booleans.length; i++) {
+    const rawArg = booleans[i][0]
+    names.push(toKebab || booleans[i][1].toKebab ? kebabnize(rawArg) : rawArg)
+  }
+  return names
+}
+
+/**
+ * Check whether a boolean option of the schema has a long name, or its negated form.
+ *
+ * @param booleans - The entries of the boolean options of the schema
+ * @param names - The long names of these options
+ * @param name - The name on the command line
+ * @returns Whether it is the name of a boolean option.
+ */
+function isBooleanLongOption(
+  booleans: [string, ArgSchema][],
+  names: string[],
   name: string | undefined
 ): boolean {
-  for (let i = 0; i < argEntries.length; i++) {
-    const schema = argEntries[i][1]
-    if (schema.short === name && schema.type === 'boolean') {
+  for (let i = 0; i < names.length; i++) {
+    if (name === names[i]) {
+      return true
+    }
+  }
+  if (typeof name !== 'string' || !name.startsWith('no-')) {
+    return false
+  }
+  for (let i = 0; i < names.length; i++) {
+    if (isNegatedName(name, names[i]) && booleans[i][1].negatable === true) {
       return true
     }
   }
@@ -1658,47 +1647,42 @@ function isBooleanShortOption(
 }
 
 /**
- * Count the positional tokens.
+ * Check whether a boolean option of the schema has a short name.
  *
- * @param tokens - The tokens
- * @returns How many of the tokens are positional.
+ * @param booleans - The entries of the boolean options of the schema
+ * @param name - The short name
+ * @returns Whether it is the short name of a boolean option.
  */
-function countPositionalTokens(tokens: ArgToken[]): number {
-  let count = 0
-  for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i].kind === 'positional') {
-      count++
+function isBooleanShortOption(booleans: [string, ArgSchema][], name: string | undefined): boolean {
+  for (let i = 0; i < booleans.length; i++) {
+    if (booleans[i][1].short === name) {
+      return true
     }
   }
-  return count
+  return false
 }
 
 /**
  * Collect the indexes of the arguments that the schema does not take, for `passthrough`.
  *
- * Each argument is marked by its index: an option token that does not match the schema, with the
- * token that it takes as its value; the positional arguments that the schema does not take; and
- * the arguments after `--`, which are the last tokens, one for each argument in `rest`. The tokens
- * of a short option group have the index of the group, so the group is marked when one of its
- * tokens does not match; without `shortGrouping`, the group has only the token of its first
- * option. The marked indexes are then read in order.
+ * Each argument is marked by its index: an option that does not match the schema, with the argument
+ * that it takes as its value; the positional arguments that the schema does not take; and the
+ * arguments after `--`, which are the last tokens, one for each argument in `rest`. The options of
+ * a short option group have the index of the group. The marked indexes are then read in order.
  *
  * @param tokens - The tokens given to `resolveArgs()`
- * @param optionTokens - The option tokens, each with its value
- * @param matched - Whether each option token matches the schema
- * @param takenValues - For each option token that takes a positional argument as its value, the
- * position of the option token in `optionTokens`, then the index of the argument
- * @param positionalTokens - The positional tokens before `--`, without the ones taken as values
- * @param taken - How many of `positionalTokens` are skipped or taken by the schema, from the first
+ * @param options - The options on the command line
+ * @param positionalIndexes - The indexes of the positional arguments before `--`, without the ones
+ * taken as values
+ * @param taken - How many of the positional arguments are skipped or taken by the schema, from the
+ * first
  * @param restCount - How many arguments are after `--`
  * @returns The indexes, in ascending order, each once
  */
 function collectPassthroughIndices(
   tokens: ArgToken[],
-  optionTokens: ArgToken[],
-  matched: Uint8Array,
-  takenValues: number[],
-  positionalTokens: ArgToken[],
+  options: GivenOption[],
+  positionalIndexes: number[],
   taken: number,
   restCount: number
 ): number[] {
@@ -1706,18 +1690,17 @@ function collectPassthroughIndices(
   // last one has the largest index
   const count = tokens.length === 0 ? 0 : tokens[tokens.length - 1].index + 1
   const given = new Uint8Array(count)
-  for (let i = 0; i < optionTokens.length; i++) {
-    if (matched[i] === 0) {
-      given[optionTokens[i].index] = 1
+  for (let i = 0; i < options.length; i++) {
+    const option = options[i]
+    if (!option.matched) {
+      given[option.index] = 1
+      if (option.valueIndex !== -1) {
+        given[option.valueIndex] = 1
+      }
     }
   }
-  for (let i = 0; i < takenValues.length; i += 2) {
-    if (matched[takenValues[i]] === 0) {
-      given[takenValues[i + 1]] = 1
-    }
-  }
-  for (let i = taken; i < positionalTokens.length; i++) {
-    given[positionalTokens[i].index] = 1
+  for (let i = taken; i < positionalIndexes.length; i++) {
+    given[positionalIndexes[i]] = 1
   }
   for (let i = tokens.length - restCount; i < tokens.length; i++) {
     given[tokens[i].index] = 1
@@ -1742,8 +1725,8 @@ function collectPassthroughIndices(
  * @param schema - The argument schema
  * @returns Whether the token negates the option.
  */
-function isNegatedToken(token: ArgToken, option: string, schema: ArgSchema): boolean {
-  return schema.type === 'boolean' && schema.negatable === true && token.name === `no-${option}`
+function isNegatedOption(token: GivenOption, option: string, schema: ArgSchema): boolean {
+  return schema.type === 'boolean' && schema.negatable === true && isNegatedName(token.name, option)
 }
 
 /**
@@ -1756,51 +1739,51 @@ function isNegatedToken(token: ArgToken, option: string, schema: ArgSchema): boo
  * @param rawArg - The argument key in the schema
  * @param option - The option name used on the command line
  * @param schema - The argument schema
- * @returns The resolved value, or a validation error
+ * @param errors - The errors, to add the validation error to
+ * @returns The resolved value, or {@link INVALID}
  */
 function parse(
-  token: ArgToken,
+  token: GivenOption,
   rawArg: string,
   option: string,
-  schema: ArgSchema
-): [unknown, Error | undefined] {
+  schema: ArgSchema,
+  errors: Error[]
+): unknown {
   // `choices` limits the values given on the command line, whether or not `parse` changes them
   if (schema.type === 'enum' && schema.choices && !schema.choices.includes(token.value!)) {
-    return [undefined, createChoiceError(rawArg, option, schema, token.value)]
+    return invalid(errors, createChoiceError(rawArg, option, schema, token.value))
   }
   // When schema.parse is defined, use it directly (all types including boolean).
   if (typeof schema.parse === 'function') {
     if (schema.type === 'boolean') {
       // boolean is existence-based unless an explicit `=` value is given: pass the resolved
       // boolean as a string to parse
-      const [boolValue, error] = resolveBooleanValue(token, rawArg, option, schema)
-      if (error) {
-        return [undefined, error]
-      }
-      return parseSchemaValue(String(boolValue), rawArg, option, schema)
+      const boolValue = resolveBooleanValue(token, rawArg, option, schema, errors)
+      return boolValue === INVALID
+        ? INVALID
+        : parseSchemaValue(String(boolValue), rawArg, option, schema, errors)
     }
-    return parseSchemaValue(token.value!, rawArg, option, schema)
+    return parseSchemaValue(token.value!, rawArg, option, schema, errors)
   }
   switch (schema.type) {
     case 'string': {
-      // prettier-ignore
       return typeof token.value === 'string'
-        ? [token.value, undefined]
-        : [undefined, createTypeError(rawArg, option, schema, token.value)]
+        ? token.value
+        : invalid(errors, createTypeError(rawArg, option, schema, token.value))
     }
     case 'boolean': {
-      return resolveBooleanValue(token, rawArg, option, schema)
+      return resolveBooleanValue(token, rawArg, option, schema, errors)
     }
     case 'number': {
       // `resolveArgs()` reports an option without a value before calling `parse()`, so the
       // `typeof` check only narrows the type
       if (typeof token.value !== 'string' || !isNumeric(token.value)) {
-        return [undefined, createTypeError(rawArg, option, schema, token.value)]
+        return invalid(errors, createTypeError(rawArg, option, schema, token.value))
       }
-      return [+token.value, undefined]
+      return +token.value
     }
     case 'enum': {
-      return [token.value, undefined]
+      return token.value
     }
     case 'custom': {
       // When schema.parse is defined, it's handled by the priority check above. Without it,
@@ -1826,39 +1809,53 @@ function parse(
  * @param rawArg - The argument key in the schema
  * @param option - The option name used on the command line
  * @param schema - The argument schema
- * @returns The resolved boolean, or a validation error
+ * @param errors - The errors, to add the validation error to
+ * @returns The resolved boolean, or {@link INVALID}
  */
 function resolveBooleanValue(
-  token: ArgToken,
+  token: GivenOption,
   rawArg: string,
   option: string,
-  schema: ArgSchema
-): [boolean | undefined, Error | undefined] {
-  const negated = isNegatedToken(token, option, schema)
+  schema: ArgSchema,
+  errors: Error[]
+): boolean | typeof INVALID {
+  const negated = isNegatedOption(token, option, schema)
   if (!token.inlineValue) {
-    return [!negated, undefined]
+    return !negated
   }
   if (negated) {
-    return [undefined, createUnexpectedValueError(rawArg, option, schema, token)]
+    return invalid(errors, createUnexpectedValueError(rawArg, option, schema, token))
   }
   if (token.value !== 'true' && token.value !== 'false') {
-    return [undefined, createTypeError(rawArg, option, schema, token.value)]
+    return invalid(errors, createTypeError(rawArg, option, schema, token.value))
   }
-  return [token.value === 'true', undefined]
+  return token.value === 'true'
 }
 
 function parseSchemaValue(
   value: string,
   rawArg: string,
   option: string,
-  schema: ArgSchema
-): [unknown, Error | undefined] {
+  schema: ArgSchema,
+  errors: Error[]
+): unknown {
   try {
-    const parsedValue: unknown = schema.parse!(value)
-    return [parsedValue, undefined]
+    return schema.parse!(value)
   } catch (error) {
-    return [undefined, createCustomParseError(error, rawArg, option, schema, value)]
+    return invalid(errors, createCustomParseError(error, rawArg, option, schema, value))
   }
+}
+
+/**
+ * Add a validation error.
+ *
+ * @param errors - The errors to add it to
+ * @param error - The validation error
+ * @returns What a function that reads a value returns when it is not valid.
+ */
+function invalid(errors: Error[], error: Error): typeof INVALID {
+  errors.push(error)
+  return INVALID
 }
 
 function createRequireError(rawArg: string, option: string, schema: ArgSchema): ArgResolveError {
@@ -1876,26 +1873,6 @@ function createRequireError(rawArg: string, option: string, schema: ArgSchema): 
         ? { displayName: createArgumentDisplayName(option, schema), name: rawArg }
         : { displayName: createOptionDisplayName(option, schema), name: rawArg }
   })
-}
-
-function resolveSinglePositionalValue(
-  values: Record<string, unknown>,
-  errors: Error[],
-  rawArg: string,
-  option: string,
-  schema: ArgSchema,
-  positional: ArgToken
-): void {
-  if (typeof schema.parse === 'function') {
-    const [parsedValue, error] = parseSchemaValue(positional.value!, rawArg, option, schema)
-    if (error) {
-      errors.push(error)
-    } else {
-      values[rawArg] = parsedValue
-    }
-  } else {
-    values[rawArg] = positional.value!
-  }
 }
 
 function hasDefault(schema: ArgSchema): boolean {
@@ -1973,20 +1950,23 @@ function getRequiredPositionalInputCount(schema: ArgSchema): number {
   return shouldRequireMissingSinglePositional(schema) ? 1 : 0
 }
 
-function createRequiredPositionalsAfter(argEntries: [string, ArgSchema][]): Record<string, number> {
-  const requiredPositionalsAfter = Object.create(null) as Record<string, number>
-  let minimumRequiredPositionals = 0
-
+/**
+ * Count the positional arguments that are required after each argument, from the last argument.
+ *
+ * An option has no count, also when a `parse` function makes it a positional argument later.
+ *
+ * @param argEntries - The argument schemas
+ * @returns The counts, in the reverse order of the schemas.
+ */
+function countRequiredPositionalsAfter(argEntries: [string, ArgSchema][]): number[] {
+  const counts: number[] = []
+  let count = 0
   for (let i = argEntries.length - 1; i >= 0; i--) {
-    const [rawArg, schema] = argEntries[i]
-    if (schema.type !== 'positional') {
-      continue
-    }
-    requiredPositionalsAfter[rawArg] = minimumRequiredPositionals
-    minimumRequiredPositionals += getRequiredPositionalInputCount(schema)
+    const schema = argEntries[i][1]
+    counts.push(schema.type === 'positional' ? count : 0)
+    count += getRequiredPositionalInputCount(schema)
   }
-
-  return requiredPositionalsAfter
+  return counts
 }
 
 /**
@@ -2035,17 +2015,6 @@ export class ArgResolveError extends ArgsValidationError {
     this.name = name
     this.type = type
     this.schema = schema
-  }
-}
-
-function validateRequire(
-  token: ArgToken,
-  rawArg: string,
-  option: string,
-  schema: ArgSchema
-): Error | undefined {
-  if (schema.required && schema.type !== 'boolean' && !token.value) {
-    return createRequireError(rawArg, option, schema)
   }
 }
 
@@ -2137,8 +2106,8 @@ function createMissingValueError(
  * has a value, and is not suggested.
  *
  * @param tokens - The tokens given to `resolveArgs()`
- * @param optionTokens - The option tokens that `resolveArgs()` resolves
- * @param position - The position of the option given without a value in `optionTokens`
+ * @param options - The options on the command line
+ * @param position - The position of the option given without a value in `options`
  * @param argEntries - The argument schemas
  * @param toKebab - Whether every option name is converted to kebab-case
  * @returns The next argument rebuilt from its tokens, or `undefined` when there is nothing to
@@ -2146,15 +2115,15 @@ function createMissingValueError(
  */
 function findOptionLikeNextArgument(
   tokens: ArgToken[],
-  optionTokens: ArgToken[],
+  options: GivenOption[],
   position: number,
   argEntries: [string, ArgSchema][],
   toKebab: boolean
 ): string | undefined {
-  const token = optionTokens[position]
+  const token = options[position]
   // the option must end its argument: no later option token may come from the same argument
-  for (let i = position + 1; i < optionTokens.length; i++) {
-    if (optionTokens[i].index === token.index) {
+  for (let i = position + 1; i < options.length; i++) {
+    if (options[i].index === token.index) {
       return undefined
     }
   }
@@ -2176,7 +2145,7 @@ function findOptionLikeNextArgument(
     const { short } = createKnownOptionNames(argEntries, toKebab)
     // the options that the next argument is read as: each letter with shortGrouping, and without it
     // only the first letter, which takes the other letters as its value
-    known = optionTokens.every(t => t.index !== token.index + 1 || short.has(t.name!))
+    known = options.every(t => t.index !== token.index + 1 || short.has(t.name!))
   } else {
     return undefined
   }
@@ -2197,7 +2166,9 @@ function createKnownOptionNames(
 ): { long: Set<string>; short: Set<string> } {
   const long = new Set<string>()
   const short = new Set<string>()
-  for (const [rawArg, schema] of argEntries) {
+  for (let i = 0; i < argEntries.length; i++) {
+    const rawArg = argEntries[i][0]
+    const schema = argEntries[i][1]
     if (schema.type === 'positional') {
       continue
     }
@@ -2269,7 +2240,7 @@ function createUnexpectedValueError(
   rawArg: string,
   option: string,
   schema: ArgSchema,
-  token: ArgToken
+  token: GivenOption
 ): ArgResolveError {
   const rawName = token.rawName!
   const displayName = `'${rawName}'`
