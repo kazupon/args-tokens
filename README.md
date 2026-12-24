@@ -20,76 +20,73 @@
 
 ## ⏱️ Benchmark
 
+The results below are for args-tokens 2.0.0. The [Benchmark workflow](./.github/workflows/bench.yml) compares each pull request that changes the code with its base.
+
 With [mitata](https://github.com/evanwashere/mitata):
 
 ```sh
-pnpm bench:mitata
+vp run bench:mitata
 
-> args-tokens@0.28.1 bench:mitata /path/to/projects/args-tokens
-> node --expose-gc bench/mitata.js
-
-clk: ~4.43 GHz
+$ node --expose-gc bench/mitata.js
+clk: ~4.20 GHz
 cpu: Apple M5
-runtime: node 24.21.0 (arm64-darwin)
+runtime: node 26.15.1 (arm64-darwin)
 
 benchmark                                       avg (min … max) p75 / p99    (min … top 1%)
 --------------------------------------------------------------- -------------------------------
-util.parseArgs                                     2.50 µs/iter   2.51 µs    █ ▅  █
-                                            (2.48 µs … 2.58 µs)   2.53 µs █ ██▆██ █▆▃█▃
-                                        (  9.28 kb …  10.86 kb)   9.35 kb █▄███████████▄█▄▄▁▄▁▄
+util.parseArgs                                     2.47 µs/iter   2.48 µs    ▃ █
+                                            (2.38 µs … 2.72 µs)   2.66 µs    █ █
+                                        (  1.29 kb …   2.33 kb)   1.33 kb ▅▁▆███▅▆▆▁▂▅▂▁▁▂▂▂▄▁▂
 
-args-tokens parse (equivalent to util.parseArgs)   1.24 µs/iter   1.25 µs      █▄
-                                            (1.22 µs … 1.62 µs)   1.29 µs      ██▆▆▃
-                                        (  9.09 kb …  11.72 kb)   9.72 kb ▅▆▅███████▇▆▅▃▄▃▃▂▁▁▂
+args-tokens parse (equivalent to util.parseArgs) 599.54 ns/iter 602.60 ns     █▅
+                                        (564.21 ns … 774.91 ns) 710.47 ns    ███▂
+                                        (  5.00 kb …   6.44 kb)   5.92 kb ▂▃▇████▃▃▂▂▁▁▂▁▂▁▁▁▁▁
 
-args-tokens parseArgs                            415.76 ns/iter 418.23 ns      █▇
-                                        (400.56 ns … 621.51 ns) 454.51 ns  ▆▆████▃
-                                        (  2.38 kb …   3.41 kb)   3.11 kb ▄█████████▄▃▄▂▂▂▁▁▁▁▁
+args-tokens parseArgs                            165.52 ns/iter 168.80 ns      ▆▂ ▃▅█
+                                        (151.20 ns … 197.17 ns) 183.53 ns     ▆██▆███▆▂
+                                        (  2.23 kb …   2.45 kb)   2.39 kb ▁▁▁████████████▇▄▃▂▂▂
 
-args-tokens resolveArgs                          681.50 ns/iter 686.90 ns      ██
-                                        (665.58 ns … 721.56 ns) 711.80 ns  ▂▃██████▃▂
-                                        (  5.69 kb …   5.70 kb)   5.70 kb ▃███████████▇█▆▃▂▁▁▂▂
+args-tokens resolveArgs                          342.33 ns/iter 346.31 ns    █▃
+                                        (317.92 ns … 478.47 ns) 428.28 ns   ▇██▇
+                                        (  2.27 kb …   3.11 kb)   2.70 kb ▂▄█████▄▃▃▁▁▂▂▁▁▁▁▁▁▁
+
+args-tokens resolveArgs with toKebab             532.24 ns/iter 539.35 ns     ▇██▂
+                                        (494.71 ns … 712.17 ns) 614.51 ns    ▆████▆▂
+                                        (  3.13 kb …   3.84 kb)   3.53 kb ▁▃▄███████▆▃▂▁▁▁▁▁▁▁▁
 
                                                  ┌                                            ┐
-                                  util.parseArgs ┤■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■ 2.50 µs
-args-tokens parse (equivalent to util.parseArgs) ┤■■■■■■■■■■■■■■ 1.24 µs
-                           args-tokens parseArgs ┤ 415.76 ns
-                         args-tokens resolveArgs ┤■■■■ 681.50 ns
+                                  util.parseArgs ┤■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■ 2.47 µs
+args-tokens parse (equivalent to util.parseArgs) ┤■■■■■■ 599.54 ns
+                           args-tokens parseArgs ┤ 165.52 ns
+                         args-tokens resolveArgs ┤■■■ 342.33 ns
+            args-tokens resolveArgs with toKebab ┤■■■■■ 532.24 ns
                                                  └                                            ┘
 ```
 
 With [vitest](https://vitest.dev/guide/features.html#benchmarking):
 
 ```sh
-pnpm bench:vitest
+vp run bench:vitest
 
-> args-tokens@0.28.1 bench:vitest /path/to/projects/args-tokens
-> vitest bench --run
-
-Benchmarking is an experimental feature.
+$ vp test bench --run --reporter=verbose
+Testing types with tsc and vue-tsc is an experimental feature.
 Breaking changes might not follow SemVer, please pin Vitest's version when using it.
 
- RUN  v4.1.10 /path/to/projects/args-tokens
+ RUN  v5.1.2 /path/to/projects/args-tokens
 
+ ✓ |default (bench)| bench/vitest.bench.js > parse and resolve > util.parseArgs and args-tokens parse 2759ms
+   name                         hz     min     max    mean     p75     p99    p995    p999     rme  samples
+   args-tokens parse  1,787,141.73  0.0005  1.4720  0.0006  0.0006  0.0007  0.0008  0.0011  ±0.32%  1746430   fastest
+   util.parseArgs       572,939.29  0.0015  0.1027  0.0018  0.0018  0.0024  0.0026  0.0074  ±0.13%   563595
+ ✓ |default (bench)| bench/vitest.bench.js > parseArgs > node:util and args-tokens 3171ms
+   name                   hz     min     max    mean     p75     p99    p995    p999     rme  samples
+   args-tokens  6,506,874.05  0.0001  2.1040  0.0002  0.0002  0.0003  0.0003  0.0005  ±0.57%  6204440   fastest
+   node:util      421,857.99  0.0022  0.1244  0.0024  0.0024  0.0030  0.0032  0.0115  ±0.13%   415524
 
- ✓ bench/vitest.bench.js > parse and resolve 1317ms
-     name                       hz     min     max    mean     p75     p99    p995    p999     rme  samples
-   · util.parseArgs     357,054.25  0.0025  4.1868  0.0028  0.0027  0.0047  0.0074  0.0165  ±1.65%   178528
-   · args-tokens parse  680,868.68  0.0013  0.5087  0.0015  0.0015  0.0018  0.0020  0.0050  ±0.25%   340435   fastest
-
- ✓ bench/vitest.bench.js > parseArgs 1472ms
-     name                   hz     min     max    mean     p75     p99    p995    p999     rme  samples
-   · node:util      378,644.21  0.0023  3.3124  0.0026  0.0026  0.0038  0.0044  0.0113  ±1.30%   189323
-   · args-tokens  2,101,754.57  0.0003  5.5610  0.0005  0.0004  0.0012  0.0013  0.0124  ±2.20%  1050878   fastest
-
- BENCH  Summary
-
-  args-tokens parse - bench/vitest.bench.js > parse and resolve
-    1.91x faster than util.parseArgs
-
-  args-tokens - bench/vitest.bench.js > parseArgs
-    5.55x faster than node:util
-
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  15:56:29
+   Duration  5.99s (tests 100%)
 ```
 
 ## ❓ What's different about `parseArgs` tokens?
