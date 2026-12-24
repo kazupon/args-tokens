@@ -960,7 +960,8 @@ export interface ResolveArgs {
    * in the schema are still resolved. Without `shortGrouping`, a group is its first option, with the
    * other letters as its value, so it is given only when that option is not in the schema. A
    * positional argument that no positional argument of the schema takes, after the ones up to
-   * `skipPositional`, and the arguments after `--`, but not `--` itself, are given too.
+   * `skipPositional`, and the arguments after `--` that are in `rest`, but not `--` itself, are given
+   * too.
    *
    * An option of the schema, the argument that it takes as its value, and a positional argument that
    * the schema takes are not given. The indexes are given even when there are validation errors, as
@@ -969,8 +970,8 @@ export interface ResolveArgs {
    * The indexes are the `index` of the tokens. With `allowCompatible`, `parseArgs()` splits a short
    * option group with `-` in it, such as `-p-5`, at an option terminator, as `node:util` does, and
    * the tokens after it have indexes past the arguments that they come from: the indexes after the
-   * group can reach past the last argument. `parse()` leaves those out, which leaves the indexes of
-   * the arguments after the group; the pieces of the group after its `-` are not given.
+   * group can reach past the last argument. `parse()` gives the indexes of those arguments instead,
+   * and the pieces of the group after its `-` are not given.
    *
    * Without it, the indexes are not collected, and the result has no `passthroughIndices`, as the
    * result of `parseArgs()` of `node:util` has `tokens` only with its `tokens` option.
@@ -978,6 +979,21 @@ export interface ResolveArgs {
    * @default false
    */
   passthrough?: boolean
+  /**
+   * Whether the positional arguments of the schema take the arguments after the option terminator
+   * `--` too, such as a value that starts with `-`.
+   *
+   * When `true`, they take the positional arguments before `--` first, and then the ones after it,
+   * as they are given, so `-- --help` gives a positional `file` the value `--help`. The ones that
+   * they take are in `positionals`, and `rest` has only the ones that are left. An optional
+   * positional argument takes them too, and `skipPositional` counts them.
+   *
+   * When `false`, the arguments after `--` are all in `rest`. An option before `--` does not take
+   * them as its value in either case.
+   *
+   * @default false
+   */
+  positionalsFromRest?: boolean
 }
 
 const SKIP_POSITIONAL_DEFAULT = -1
@@ -1141,7 +1157,8 @@ export function resolveArgs<A extends Args>(
     shortGrouping = false,
     skipPositional = SKIP_POSITIONAL_DEFAULT,
     toKebab = false,
-    passthrough = false
+    passthrough = false,
+    positionalsFromRest = false
   }: ResolveArgs = {}
 ) {
   const skipPositionalIndex =
@@ -1177,8 +1194,12 @@ export function resolveArgs<A extends Args>(
    * separate tokens into positionals and options, after that resolve values
    */
 
-  const rest: string[] = []
+  let rest: string[] = []
   const positionals: string[] = []
+  // with `positionalsFromRest`, the arguments after `--` are given to the schema after the ones before
+  // it, and the ones that are left are moved to `rest` at the end
+  const afterTerminator = positionalsFromRest ? positionals : rest
+  let countBeforeRest = 0
   // with `passthrough` only: the index of each positional argument in `positionals`
   const positionalIndexes: number[] | undefined = passthrough ? [] : undefined
   // the options, in the order of the tokens
@@ -1192,9 +1213,9 @@ export function resolveArgs<A extends Args>(
     const token = tokens[i]
     const kind = token.kind
     if (kind === 'positional') {
-      // after the option terminator, every argument goes to `rest`, even an empty one
+      // after the option terminator, every argument goes to the same list, even an empty one
       if (terminated) {
-        rest.push(token.value!)
+        afterTerminator.push(token.value!)
         continue
       }
       if (current !== undefined) {
@@ -1224,8 +1245,9 @@ export function resolveArgs<A extends Args>(
       continue
     }
     if (kind !== 'option') {
-      if (kind === 'option-terminator') {
+      if (kind === 'option-terminator' && !terminated) {
         terminated = true
+        countBeforeRest = positionals.length
       }
       current = undefined
       continue
@@ -1439,6 +1461,11 @@ export function resolveArgs<A extends Args>(
         findActualInputNames(argEntries, options, toKebab)
       )
     )
+  }
+
+  if (positionalsFromRest && terminated) {
+    // the arguments after `--` that are left are the last ones
+    rest = positionals.splice(Math.max(position, countBeforeRest))
   }
 
   const result = {
@@ -1675,8 +1702,8 @@ function isBooleanShortOption(booleans: [string, ArgSchema][], name: string | un
  *
  * Each argument is marked by its index: an option that does not match the schema, with the argument
  * that it takes as its value; the positional arguments that the schema does not take; and the
- * arguments after `--`, which are the last tokens, one for each argument in `rest`. The options of
- * a short option group have the index of the group. The marked indexes are then read in order.
+ * arguments in `rest`, which are the last tokens. The options of a short option group have the index
+ * of the group. The marked indexes are then read in order.
  *
  * @param tokens - The tokens given to `resolveArgs()`
  * @param options - The options on the command line
@@ -1684,7 +1711,7 @@ function isBooleanShortOption(booleans: [string, ArgSchema][], name: string | un
  * taken as values
  * @param taken - How many of the positional arguments are skipped or taken by the schema, from the
  * first
- * @param restCount - How many arguments are after `--`
+ * @param restCount - How many arguments are in `rest`
  * @returns The indexes, in ascending order, each once
  */
 function collectPassthroughIndices(
