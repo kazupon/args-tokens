@@ -372,6 +372,31 @@ describe('passthrough', () => {
     expect(withP.passthrough).toEqual(['input'])
   })
 
+  test.each([
+    // the schema takes the `-5` of the group, or nothing after `--`, or everything after it
+    { argv: ['-p-5', 'a', 'b'], file: '-5', rest: ['a', 'b'], passthrough: ['a', 'b'] },
+    { argv: ['x', '-p-5', 'a'], file: 'x', rest: ['-5', 'a'], passthrough: ['a'] },
+    { argv: ['-p-5'], file: '-5', rest: [], passthrough: [] },
+    // the group is given whole when one of its options is not in the schema
+    { argv: ['-q-5x', 'a'], file: '-5', rest: ['-x', 'a'], passthrough: ['-q-5x', 'a'] },
+    // no letter is after the `-`
+    { argv: ['-p-', 'a', 'b'], file: 'a', rest: ['b'], passthrough: ['b'] }
+  ])(
+    'with allowCompatible and positionalsFromRest, $argv gives $passthrough',
+    ({ argv, file, rest, passthrough }) => {
+      const result = parse(argv, {
+        args: { p: { type: 'boolean', short: 'p' }, file: { type: 'positional' } },
+        allowCompatible: true,
+        passthrough: true,
+        positionalsFromRest: true
+      })
+      expect(result.values.file).toBe(file)
+      expect(result.rest).toEqual(rest)
+      expect(result.passthrough).toEqual(passthrough)
+      expect(result.passthroughIndices.map(index => argv[index])).toEqual(passthrough)
+    }
+  )
+
   test('gives the arguments as they were tokenized, even if a parse function changes them', () => {
     const argv = ['--env', 'ci', 'src']
     const { values, passthrough, passthroughIndices } = parse(argv, {

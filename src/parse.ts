@@ -129,8 +129,8 @@ export function parse<A extends Args>(
 ): ParsedArgs<A> & {
   /**
    * The indexes of the arguments that the schema does not take, same as `passthroughIndices` in
-   * {@link resolveArgs}, without the indexes past the last argument. See
-   * {@link ResolveArgs.passthrough} for when there are such indexes.
+   * {@link resolveArgs}, but always those of the arguments. See {@link ResolveArgs.passthrough} for
+   * when the indexes of the tokens are past them.
    */
   passthroughIndices: number[]
   /**
@@ -181,21 +181,16 @@ export function parse<A extends Args>(
   result.rest = resolved.rest
   result.error = resolved.error
   result.explicit = resolved.explicit
-  const indices = resolved.passthroughIndices
+  let indices = resolved.passthroughIndices
   if (indices === undefined) {
     result.tokens = tokens
     return result as ParsedArgs<A>
   }
-  // with `allowCompatible`, the tokens after a short option group with `-` in it, such as `-p-5`,
-  // have indexes past the arguments that they come from, as in `parseArgs()` of `node:util`. The
-  // indexes in ascending order that are past the last argument are left out, and the others are
-  // then those of the arguments after the group
-  let count = indices.length
-  while (count > 0 && indices[count - 1] >= given.length) {
-    count--
-  }
-  if (count < indices.length) {
-    indices.length = count
+  // with `allowCompatible`, each letter after the `-` of a short option group such as `-p-5` is a token
+  // too, so the last index is past the last argument by the number of the letters
+  const letters = tokens.length > 0 ? tokens[tokens.length - 1].index + 1 - given.length : 0
+  if (letters > 0) {
+    indices = getArgumentIndices(indices, tokens, letters)
   }
   const passthrough: string[] = []
   for (let i = 0; i < indices.length; i++) {
@@ -205,4 +200,27 @@ export function parse<A extends Args>(
   result.tokens = tokens
   result.passthrough = passthrough
   return result as ParsedArgs<A>
+}
+
+/**
+ * Get the indexes of the arguments that the tokens come from, after `allowCompatible` split a short
+ * option group with `-` in it, such as `-p-5`, at an option terminator.
+ *
+ * As in `parseArgs()` of `node:util`, each letter of the group after its `-` is a token with an index
+ * of its own. The letters are not arguments, so they are left out, and the tokens after them, whose
+ * indexes are past the arguments that they come from, get the indexes of the arguments.
+ *
+ * It is a function of its own because the variables that its callbacks use would slow down `parse()`,
+ * even when it does not run them.
+ *
+ * @param indices - The indexes of the tokens
+ * @param tokens - The tokens of all the arguments
+ * @param letters - How many letters of the group are after its `-`
+ * @returns The indexes of the arguments
+ */
+function getArgumentIndices(indices: number[], tokens: ArgToken[], letters: number): number[] {
+  const group = tokens.find(token => token.kind === 'option-terminator')!.index
+  return indices
+    .filter(index => index <= group || index > group + letters)
+    .map(index => (index > group ? index - letters : index))
 }

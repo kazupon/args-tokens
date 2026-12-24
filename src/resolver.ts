@@ -970,8 +970,8 @@ export interface ResolveArgs {
    * The indexes are the `index` of the tokens. With `allowCompatible`, `parseArgs()` splits a short
    * option group with `-` in it, such as `-p-5`, at an option terminator, as `node:util` does, and
    * the tokens after it have indexes past the arguments that they come from: the indexes after the
-   * group can reach past the last argument. `parse()` leaves those out, which leaves the indexes of
-   * the arguments after the group; the pieces of the group after its `-` are not given.
+   * group can reach past the last argument. `parse()` gives the indexes of those arguments instead,
+   * and the pieces of the group after its `-` are not given.
    *
    * Without it, the indexes are not collected, and the result has no `passthroughIndices`, as the
    * result of `parseArgs()` of `node:util` has `tokens` only with its `tokens` option.
