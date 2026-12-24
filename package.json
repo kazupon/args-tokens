@@ -99,7 +99,7 @@
     "knip": "^6.32.2",
     "mitata": "^1.0.34",
     "pkg-pr-new": "^0.0.96",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "vitepress-api-references": "^0.6.0",
