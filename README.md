@@ -1,6 +1,6 @@
 # args-tokens
 
-[![Version][npm-version-src]][npm-version-href] [![JSR][jsr-src]][jsr-href] [![InstallSize][install-size-src]][install-size-href] [![CI][ci-src]][ci-href]
+[![Version][npm-version-src]][npm-version-href] [![InstallSize][install-size-src]][install-size-href] [![CI][ci-src]][ci-href]
 
 > [`parseArgs` tokens](https://nodejs.org/api/util.html#parseargs-tokens) compatibility and more high-performance parser
 
@@ -11,7 +11,7 @@
 - ✅ ES Modules and modern JavaScript
 - ✅ Type safe
 - ✅ Zero dependencies
-- ✅ Universal runtime
+- ✅ Universal runtime (Node.js, Bun)
 
 ## 🐱 Motivation
 
@@ -194,12 +194,6 @@ yarn add args-tokens
 pnpm add args-tokens
 ```
 
-### 🦕 Deno
-
-```sh
-deno add jsr:@kazupon/args-tokens
-```
-
 ### 🥟 Bun
 
 ```sh
@@ -213,8 +207,7 @@ bun add args-tokens
 `parseArgs` will transform arguments into tokens. This function is useful if you want to analyze arguments yourself based on the tokens. It's faster than `parseArgs` of `node:util` because it only focuses on token transformation.
 
 ```js
-import { parseArgs } from 'args-tokens' // for Node.js and Bun
-// import { parseArgs } from 'jsr:@kazupon/args-tokens' // for Deno
+import { parseArgs } from 'args-tokens'
 
 const tokens = parseArgs(['--foo', 'bar', '-x', '--bar=baz'])
 // do something with using tokens
@@ -227,8 +220,7 @@ console.log('tokens:', tokens)
 `resolveArgs` is a useful function when you want to resolve values from the tokens obtained by `parseArgs`.
 
 ```js
-import { parseArgs, resolveArgs } from 'args-tokens' // for Node.js and Bun
-// import { parseArgs, resolveArgs } from 'jsr:@kazupon/args-tokens' // for Deno
+import { parseArgs, resolveArgs } from 'args-tokens'
 
 const args = ['dev', '-p=9131', '--host=example.com', '--mode=production']
 const tokens = parseArgs(args)
@@ -270,8 +262,7 @@ Besides `values` and `positionals`, `resolveArgs` returns `rest`, the arguments 
 Using the `parse` you can transform the arguments into tokens and resolve the argument values at once:
 
 ```js
-import { parse } from 'args-tokens' // for Node.js and Bun
-// import { parse } from 'jsr:@kazupon/args-tokens' // for Deno
+import { parse } from 'args-tokens'
 
 const args = ['dev', '-p=9131', '--host=example.com', '--mode=production']
 const { values, positionals } = parse(args, {
@@ -1014,8 +1005,6 @@ The development of `args-tokens` is supported by my OSS sponsors!
 
 [npm-version-src]: https://img.shields.io/npm/v/args-tokens?style=flat
 [npm-version-href]: https://npmjs.com/package/args-tokens
-[jsr-src]: https://jsr.io/badges/@kazupon/args-tokens
-[jsr-href]: https://jsr.io/@kazupon/args-tokens
 [install-size-src]: https://img.shields.io/npm/unpacked-size/args-tokens?style=flat
 [install-size-href]: https://pkg-size.dev/args-tokens
 [ci-src]: https://github.com/kazupon/args-tokens/actions/workflows/ci.yml/badge.svg

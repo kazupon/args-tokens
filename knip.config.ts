@@ -9,7 +9,7 @@ const config: KnipConfig = {
     'src/combinators.ts',
     'playground/bun/index.ts'
   ],
-  ignore: ['playground/deno/**', 'bench/**'],
+  ignore: ['bench/**'],
   ignoreDependencies: ['mitata', 'pkg-pr-new'],
   rules: {
     catalog: 'off'

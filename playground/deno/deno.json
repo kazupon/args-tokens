@@ -1,5 +1,0 @@
-{
-  "imports": {
-    "@kazupon/args-tokens": "jsr:@kazupon/args-tokens@^1.0.0"
-  }
-}

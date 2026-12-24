@@ -52,7 +52,7 @@ $ vp install
 ### Commonly used commands
 
 ```sh
-# format, lint, type-check, knip, and deno check
+# format, lint, type-check, and knip
 $ vpr check
 
 # format

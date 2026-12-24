@@ -1,10 +1,10 @@
 name: Release
 
 # Triggers:
-#   - tag push (v*): normal release flow runs npm/jsr publish in parallel,
-#     then release-notes on success of both.
+#   - tag push (v*): normal release flow runs npm-publish, then release-notes
+#     on its success.
 #   - workflow_dispatch: fallback recovery. Pick which job to run for an
-#     existing tag (npm-publish / jsr-publish / release-notes / all).
+#     existing tag (npm-publish / release-notes / all).
 #
 # CHANGELOG.md is already part of the tagged release commit produced by
 # `vp run release`. This workflow does not generate or commit the changelog.
@@ -25,7 +25,6 @@ on:
         options:
           - all
           - npm-publish
-          - jsr-publish
           - release-notes
       tag:
         description: Existing tag to release (e.g. v1.2.3)
@@ -92,51 +91,16 @@ jobs:
         env:
           DIST_TAG: ${{ steps.meta.outputs.dist_tag }}
 
-  jsr-publish:
-    if: >-
-      github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-        (inputs.job == 'all' || inputs.job == 'jsr-publish'))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write # JSR OIDC
-
-    steps:
-      - name: Checkout codes
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.TAG }}
-          persist-credentials: false
-
-      - name: Setup Vite Plus
-        uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
-        with:
-          node-version: 26
-          cache: true
-          run-install: false
-
-      - name: Install dependencies
-        run: vp install --frozen-lockfile
-
-      - name: Build
-        run: vp pack
-
-      - name: Publish to JSR
-        run: vp exec jsr publish --config jsr.json
-
   release-notes:
     needs:
       - npm-publish
-      - jsr-publish
     if: >-
       always() && (
         (github.event_name == 'push' &&
-          needs.npm-publish.result == 'success' &&
-          needs.jsr-publish.result == 'success') ||
+          needs.npm-publish.result == 'success') ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'release-notes') ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'all' &&
-          needs.npm-publish.result == 'success' &&
-          needs.jsr-publish.result == 'success')
+          needs.npm-publish.result == 'success')
       )
     runs-on: ubuntu-latest
     permissions:

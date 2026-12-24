@@ -1,8 +1,8 @@
 /**
  * Internal definitions shared by the modules of `args-tokens`.
  *
- * This module is not an entry point: it is not in the `exports` of `package.json` and `jsr.json`,
- * so what it exports is not part of the public API.
+ * This module is not an entry point: it is not in the `exports` of `package.json`, so what
+ * it exports is not part of the public API.
  */
 
 /**

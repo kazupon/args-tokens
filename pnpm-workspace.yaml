@@ -1,5 +1,4 @@
 allowBuilds:
-  deno: true
   esbuild: true
   rolldown: true
 autoInstallPeers: false

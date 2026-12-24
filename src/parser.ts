@@ -105,8 +105,7 @@ export interface ParserOptions {
  *
  * @example
  * ```js
- * import { parseArgs } from 'args-tokens' // for Node.js and Bun
- * // import { parseArgs } from 'jsr:@kazupon/args-tokens' // for Deno
+ * import { parseArgs } from 'args-tokens'
  *
  * const tokens = parseArgs(['--foo', 'bar', '-x', '--bar=baz'])
  * // do something with using tokens
