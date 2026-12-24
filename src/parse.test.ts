@@ -264,6 +264,33 @@ describe('allowNegativeNumbers', () => {
   })
 })
 
+describe('positionalsFromRest', () => {
+  test('gives the arguments after -- to the positional arguments', () => {
+    const { values, positionals, rest, error } = parse(['a', 'b', '--', '-c'], {
+      args: {
+        from: { type: 'positional', multiple: true },
+        to: { type: 'positional' }
+      },
+      positionalsFromRest: true
+    })
+    expect(error).toBeUndefined()
+    expect(values).toEqual({ from: ['a', 'b'], to: '-c' })
+    expect(positionals).toEqual(['a', 'b', '-c'])
+    expect(rest).toEqual([])
+  })
+
+  test('works with passthrough', () => {
+    const { values, rest, passthrough } = parse(['--watch', '--', 'vitest', '--run'], {
+      args: { command: { type: 'positional' } },
+      passthrough: true,
+      positionalsFromRest: true
+    })
+    expect(values).toEqual({ command: 'vitest' })
+    expect(rest).toEqual(['--run'])
+    expect(passthrough).toEqual(['--watch', '--run'])
+  })
+})
+
 describe('passthrough', () => {
   const args = {
     script: { type: 'positional' },

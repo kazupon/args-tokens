@@ -252,7 +252,7 @@ console.log('values:', values)
 console.log('positionals:', positionals)
 ```
 
-Besides `values` and `positionals`, `resolveArgs` returns `rest`, the arguments after the option terminator `--` (unlike `parseArgs` of `node:util`, they are not in `positionals`), `error`, the validation failures described in “Validation errors” below, `explicit`, which is `true` for each argument given on the command line, and, with the `passthrough` option, `passthroughIndices`, the indexes of the arguments that the schema does not take, described in “Passing on the arguments that the schema does not take” below.
+Besides `values` and `positionals`, `resolveArgs` returns `rest`, the arguments after the option terminator `--` (unlike `parseArgs` of `node:util`, they are not in `positionals`, except the ones that the positional arguments take with `positionalsFromRest`, described in “Arguments after `--` as positional arguments” below), `error`, the validation failures described in “Validation errors” below, `explicit`, which is `true` for each argument given on the command line, and, with the `passthrough` option, `passthroughIndices`, the indexes of the arguments that the schema does not take, described in “Passing on the arguments that the schema does not take” below.
 
 ## Convenient argument parsing
 
@@ -292,7 +292,7 @@ console.log('values:', values)
 console.log('positionals:', positionals)
 ```
 
-`parse` also takes the options of `parseArgs` and `resolveArgs`, such as `allowCompatible`, `allowNegativeNumbers`, `shortGrouping`, `skipPositional`, `toKebab` and `passthrough`, and they work as they do there. It returns what `resolveArgs` returns and the `tokens`, and, with the `passthrough` option, `passthrough`, the arguments at `passthroughIndices`. Without `args`, it uses a schema with the `boolean` options `help` (`-h`) and `version` (`-v`).
+`parse` also takes the options of `parseArgs` and `resolveArgs`, such as `allowCompatible`, `allowNegativeNumbers`, `shortGrouping`, `skipPositional`, `toKebab`, `passthrough` and `positionalsFromRest`, and they work as they do there. It returns what `resolveArgs` returns and the `tokens`, and, with the `passthrough` option, `passthrough`, the arguments at `passthroughIndices`. Without `args`, it uses a schema with the `boolean` options `help` (`-h`) and `version` (`-v`).
 
 ## Negative numbers as positional arguments
 
@@ -314,6 +314,29 @@ console.log(values.location) // '-33.86,151.21'
 - An argument starts with a negative number when a digit, or a `.` and a digit, comes after its `-`, whatever follows: `-15`, `-.5`, `-7d` and `-33.86,151.21`. It is given as it was written, as a string.
 - An option that takes a value takes it too, so `--port -5` gives `port` the value `-5`.
 - A short option whose name is a digit cannot be given with it: `-1` is a positional argument, even with `short: '1'` in the schema. A digit after another letter is read as without it, such as `-p5` and `-p-5`.
+
+## Arguments after `--` as positional arguments
+
+The arguments after `--` are in `rest`, for a CLI that passes them on to another program, and the positional arguments of the schema do not take them. With `positionalsFromRest: true`, `resolveArgs` and `parse` give them to the positional arguments too, after the ones before `--`, so a value that starts with `-` can be given after `--`:
+
+```js
+import { parse } from 'args-tokens'
+
+// mytool a b -- -c
+const { values, rest } = parse(process.argv.slice(2), {
+  args: {
+    from: { type: 'positional', multiple: true },
+    to: { type: 'positional' }
+  },
+  positionalsFromRest: true
+})
+// values: { from: ['a', 'b'], to: '-c' }
+// rest: []
+```
+
+- The arguments are taken as they were given: `-- --help` gives a positional `file` the value `--help`. An option before `--` does not take them as its value.
+- The ones that the positional arguments take are in `positionals`, and the ones that are left are in `rest`. With only a positional `command`, `run -- --watch` gives `command` the value `run` and `rest` has `--watch`, as without the option, and `-- vitest --watch` gives `command` the value `vitest`.
+- An optional positional argument takes them too: `-- --port 3000` gives an optional `root` the value `--port`. So do not use the option when all the arguments after `--` are for another program.
 
 ## Passing on the arguments that the schema does not take
 
@@ -350,7 +373,7 @@ The arguments that the schema does not take are:
 - an option that is not in the schema, with the argument that it takes as its value. As without `passthrough`, it takes the next argument when it has no value of its own, such as `--watch=src`, and that argument is not an option or `--`, so `--watch src` gives both, and `mytool --watch test` gives `--watch test` and reports the missing `command`. Write the value of such an option with `=`, or put the option after the positional arguments of the schema
 - a short option group with an option that is not in the schema, whole and as it was given, such as `-qk` with `q` in the schema, whose `q` is still resolved. Without `shortGrouping`, the default, a group is its first option, with the other letters as its value (a boolean ignores them), so it is given only when that option is not in the schema
 - a positional argument that no positional argument of the schema takes, after the ones up to `skipPositional`
-- the arguments after `--`, but not `--` itself. They are in `rest` too, so pass on only one of them
+- the arguments after `--`, but not `--` itself. They are in `rest` too, so pass on only one of them. With `positionalsFromRest`, the ones that the positional arguments take are in neither
 
 The options of the schema, the arguments that they take as their values, and the positional arguments that the schema takes are not given. The arguments are given even when there are validation errors, as `values` are, so check `error` before passing them on.
 

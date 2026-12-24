@@ -413,6 +413,175 @@ describe('rest arguments after the option terminator', () => {
   )
 })
 
+describe('positionalsFromRest', () => {
+  const file = { file: { type: 'positional' } } as const satisfies Args
+  const files = { files: { type: 'positional', multiple: true } } as const satisfies Args
+  const command = { command: { type: 'positional' } } as const satisfies Args
+  const fromTo = {
+    from: { type: 'positional', multiple: true },
+    to: { type: 'positional' }
+  } as const satisfies Args
+
+  test.each<{
+    argv: string[]
+    schema: Args
+    values: Record<string, unknown>
+    positionals: string[]
+    rest: string[]
+  }>([
+    {
+      argv: ['--', '--help'],
+      schema: file,
+      values: { file: '--help' },
+      positionals: ['--help'],
+      rest: []
+    },
+    { argv: ['--', ''], schema: file, values: { file: '' }, positionals: [''], rest: [] },
+    {
+      argv: ['a', '--', '-b', 'c'],
+      schema: files,
+      values: { files: ['a', '-b', 'c'] },
+      positionals: ['a', '-b', 'c'],
+      rest: []
+    },
+    {
+      argv: ['--', '--', '-x'],
+      schema: files,
+      values: { files: ['--', '-x'] },
+      positionals: ['--', '-x'],
+      rest: []
+    },
+    {
+      argv: ['a', 'b', '--', '-c'],
+      schema: fromTo,
+      values: { from: ['a', 'b'], to: '-c' },
+      positionals: ['a', 'b', '-c'],
+      rest: []
+    },
+    {
+      argv: ['--', 'vitest', '--watch'],
+      schema: command,
+      values: { command: 'vitest' },
+      positionals: ['vitest'],
+      rest: ['--watch']
+    },
+    {
+      argv: ['--', '--port', '3000'],
+      schema: { root: { type: 'positional', required: false } },
+      values: { root: '--port' },
+      positionals: ['--port'],
+      rest: ['3000']
+    }
+  ])(
+    '$argv gives $values and leaves $rest in rest',
+    ({ argv, schema, values, positionals, rest }) => {
+      const result = resolveArgs(schema, parseArgs(argv), { positionalsFromRest: true })
+      expect(result.error).toBeUndefined()
+      expect(result.values).toEqual(values)
+      expect(result.positionals).toEqual(positionals)
+      expect(result.rest).toEqual(rest)
+    }
+  )
+
+  test.each<{ argv: string[]; schema: Args }>([
+    { argv: ['run', '--', '--watch'], schema: command },
+    { argv: ['run', 'extra', '--', '--watch', 'x'], schema: command },
+    { argv: ['a', '--', '-x'], schema: {} },
+    { argv: ['a', '--'], schema: file },
+    { argv: ['a', 'b'], schema: file }
+  ])('$argv gives the same as without it, when the schema takes nothing after --', given => {
+    const tokens = parseArgs(given.argv)
+    expect(resolveArgs(given.schema, tokens, { positionalsFromRest: true })).toEqual(
+      resolveArgs(given.schema, tokens)
+    )
+  })
+
+  test.each<ResolveArgs>([{}, { positionalsFromRest: false }])(
+    'with the options %o, the arguments after -- are only in rest',
+    options => {
+      const { values, positionals, rest } = resolveArgs(
+        files,
+        parseArgs(['a', '--', '-b']),
+        options
+      )
+      expect(values).toEqual({ files: ['a'] })
+      expect(positionals).toEqual(['a'])
+      expect(rest).toEqual(['-b'])
+    }
+  )
+
+  test('an option before -- does not take the argument after it', () => {
+    const schema = { name: { type: 'string', short: 'n' }, ...file } as const satisfies Args
+    const { values, error } = resolveArgs(schema, parseArgs(['-n', '--', '-x']), {
+      positionalsFromRest: true
+    })
+    expectMissingValueError(error, {
+      displayName: "'--name' or '-n'",
+      name: 'name',
+      expected: 'string'
+    })
+    expect(values).toEqual({ file: '-x' })
+    // an option that is not in the schema does not take it either
+    const unknown = resolveArgs(schema, parseArgs(['--what', '--', '-x']), {
+      positionalsFromRest: true
+    })
+    expect(unknown.error).toBeUndefined()
+    expect(unknown.values).toEqual({ file: '-x' })
+  })
+
+  test('parse, conflicts and explicit work as for an argument before --', () => {
+    const schema = {
+      offset: { type: 'positional', parse: Number },
+      reset: { type: 'boolean', conflicts: 'offset' }
+    } as const satisfies Args
+    const { values, explicit, error } = resolveArgs(schema, parseArgs(['--reset', '--', '-5']), {
+      positionalsFromRest: true
+    })
+    expect(values).toEqual({ offset: -5, reset: true })
+    expect(explicit).toEqual({ offset: true, reset: true })
+    expect((error?.errors as ArgResolveError[]).map(e => e.type)).toEqual(['conflict'])
+  })
+
+  test('skipPositional counts the arguments after -- too', () => {
+    const options = { skipPositional: 0, positionalsFromRest: true }
+    const named = resolveArgs(file, parseArgs(['cmd', '--', '-x']), options)
+    expect(named.values).toEqual({ file: '-x' })
+    expect(named.positionals).toEqual(['cmd', '-x'])
+    expect(named.rest).toEqual([])
+    const after = resolveArgs(file, parseArgs(['--', 'cmd', '-x', 'y']), options)
+    expect(after.values).toEqual({ file: '-x' })
+    expect(after.positionals).toEqual(['cmd', '-x'])
+    expect(after.rest).toEqual(['y'])
+  })
+
+  test('passthrough has only the arguments after -- that are left', () => {
+    const { rest, passthroughIndices } = resolveArgs(
+      command,
+      parseArgs(['--watch', 'src', '--', 'vitest', '--run', 'x']),
+      { passthrough: true, positionalsFromRest: true }
+    )
+    expect(rest).toEqual(['--run', 'x'])
+    expect(passthroughIndices).toEqual([0, 1, 4, 5])
+  })
+
+  test('with two option terminators in the tokens, the first one ends the options', () => {
+    const tokens = [...parseArgs(['run', '--', 'a']), ...parseArgs(['--', 'b'])]
+    const { values, positionals, rest } = resolveArgs(command, tokens, {
+      positionalsFromRest: true
+    })
+    expect(values).toEqual({ command: 'run' })
+    expect(positionals).toEqual(['run'])
+    expect(rest).toEqual(['a', 'b'])
+  })
+
+  test('works with allowCompatible, which ends the options at the - of a group', () => {
+    const tokens = parseArgs(['-p-5', 'a'], { allowCompatible: true })
+    const { values, rest } = resolveArgs(files, tokens, { positionalsFromRest: true })
+    expect(values).toEqual({ files: ['-5', 'a'] })
+    expect(rest).toEqual([])
+  })
+})
+
 describe('hidden metadata', () => {
   test('hidden option resolves normally', () => {
     const tokens = parseArgs(['--legacy=compat'])
