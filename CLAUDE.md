@@ -15,8 +15,7 @@ See [AGENTS.md](./AGENTS.md) for `vp install`, `vp check`, `vp test`, `vp pack`,
 This repository also uses:
 
 ```sh
-vpr check                 # vp check plus knip and deno check src
-vp run lint:jsr           # JSR publish dry-run
+vpr check                 # vp check plus knip
 vp run bench:mitata       # mitata benchmarks
 vp run bench:positionals  # mitata benchmarks for positional arguments
 vp run bench:vitest       # Vitest benchmarks
@@ -73,7 +72,7 @@ The library uses a two-phase approach:
 - TypeScript is configured with strict mode and isolated declarations
 - The build output goes to the `lib/` directory
 - Minimum Node.js version is 22
-- The project is published to both npm and JSR (Deno registry)
+- The project is published to npm
 - Package manager is pnpm via Vite+ `vp` (see `packageManager` in `package.json` for the pinned version)
 - `parse()` takes the schema via the `args` option (`parse(argv, { args: schema })`), not `options`
 

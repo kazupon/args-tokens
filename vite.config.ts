@@ -1,4 +1,3 @@
-import { lintJsrExports } from 'jsr-exports-lint/tsdown'
 import { configDefaults, defineConfig } from 'vite-plus'
 import {
   defaultIgnoreFilesOfEnforceHeaderCommentRule,
@@ -9,16 +8,14 @@ import {
 const packOptions = {
   outDir: 'lib',
   clean: true,
-  dts: true,
+  // `isolatedDeclarations` would switch the generator to oxc, which drops the JSDoc of the modules
+  dts: { generator: 'tsgo' as const },
   fixedExtension: false,
   // the declaration files keep the JSDoc, which editors show
-  outputOptions: { comments: { jsdoc: false } },
-  hooks: {
-    'build:done': lintJsrExports()
-  }
+  outputOptions: { comments: { jsdoc: false } }
 }
 
-export default defineConfig({
+const config: ReturnType<typeof defineConfig> = defineConfig({
   staged: {
     '*': 'vp check --fix'
   },
@@ -73,7 +70,6 @@ export default defineConfig({
       'docs',
       'tsconfig.json',
       'CHANGELOG.md',
-      'playground/deno/**',
       'playground/bun/**'
     ],
     comments: {
@@ -107,3 +103,5 @@ export default defineConfig({
     ]
   })
 })
+
+export default config

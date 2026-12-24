@@ -1,8 +1,8 @@
 import { defineConfig } from 'bumpp'
 import { updateChangelog } from 'gh-changelogen'
 
-export default defineConfig({
-  files: ['package.json', 'jsr.json'],
+const config: ReturnType<typeof defineConfig> = defineConfig({
+  files: ['package.json'],
   all: true,
   commit: 'release: v%s',
   tag: true,
@@ -17,3 +17,5 @@ export default defineConfig({
     })
   }
 })
+
+export default config
